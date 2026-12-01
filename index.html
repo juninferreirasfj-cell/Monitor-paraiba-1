@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Monitor Paraíba do Sul</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .container { width: 100%; max-width: 680px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .sub { color: var(--accent); font-size: 0.9rem; margin-top: 4px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    button.secondary {
+      background: #334155;
+      color: var(--text);
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .status { font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; }
+    
+    /* Banner de Alerta Crítico */
+    .alert-banner {
+      display: none;
+      background: rgba(239, 68, 68, 0.2);
+      border: 1px solid var(--danger);
+      color: #fecaca;
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .alert-banner.active { display: block; }
+
+    .grid { display: grid; gap: 12px; }
+    .card {
+      background: var(--card);
+      padding: 16px;
+      border-radius: 12px;
+      border-left: 5px solid var(--ok);
+      transition: transform 0.2s;
+    }
+    .card.warn { border-left-color: var(--warn); }
+    .card.danger {
+      border-left-color: var(--danger);
+      background: linear-gradient(90deg, rgba(239,68,68,0.18) 0%, var(--card) 100%);
+      box-shadow: 0 0 15px rgba(239, 68, 68, 0.25);
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 1.05rem;
+      margin-bottom: 10px;
+    }
+    .badge-danger {
+      background: var(--danger);
+      color: white;
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 99px;
+      margin-left: 8px;
+    }
+    .code { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.5);
+      padding: 10px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .metric-label { font-size: 0.75rem; color: var(--muted); }
+    .metric-val { font-size: 1.1rem; font-weight: 700; margin-top: 2px; }
+    .metric-val.critical { color: #f87171; }
+    .timestamp { font-size: 0.78rem; color: var(--muted); margin-top: 10px; text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Rio Paraíba do Sul</h1>
+        <div class="sub">Trecho: Resende → Barra do Piraí (Alerta ≥ 700 m³/s)</div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
+        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
+      </div>
+    </header>
+
+    <div class="status" id="statusGeral">Iniciando consulta...</div>
+    <div class="alert-banner" id="bannerAlerta"></div>
+    <div class="grid" id="listaEstacoes"></div>
+  </div>
+
+  <script>
+    const ESTACOES = [
+      { codigo: "58242000", nome: "Resende" },
+      { codigo: "58300000", nome: "Barra Mansa" },
+      { codigo: "58305000", nome: "Volta Redonda" },
+      { codigo: "58318002", nome: "Barra do Piraí" }
+    ];
+
+    const VAZAO_BASE_ALERTA = 700; // Início dos alertas (m³/s)
+    const DEGRAU_ALERTA = 100;     // Intervalo de repetição (a cada 100 m³/s)
+
+    // Calcula o patamar atual: <700 = 0 | 700-799 = 700 | 800-899 = 800 | etc.
+    function calcularPatamar(vazaoNum) {
+      if (isNaN(vazaoNum) || vazaoNum < VAZAO_BASE_ALERTA) return 0;
+      return Math.floor(vazaoNum / DEGRAU_ALERTA) * DEGRAU_ALERTA;
+    }
+
+    // Gera um bipe duplo de alerta sem precisar de arquivo de áudio externo
+    function tocarSomAlerta() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const tocarBipe = (inicio, freq) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, ctx.currentTime + inicio);
+          gain.gain.setValueAtTime(0.3, ctx.currentTime + inicio);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + inicio + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + inicio);
+          osc.stop(ctx.currentTime + inicio + 0.35);
+        };
+        tocarBipe(0, 880);
+        tocarBipe(0.4, 1100);
+      } catch (e) {
+        console.log("Áudio bloqueado até interação do usuário.");
+      }
+    }
+
+    async function ativarNotificacoes() {
+      tocarSomAlerta(); // Libera o áudio no navegador e testa o som
+      if (!("Notification" in window)) {
+        alert("Este navegador não suporta notificações na barra do sistema.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
+        new Notification("Monitor Paraíba do Sul", {
+          body: "Alertas ativados para vazões a partir de 700 m³/s (a cada +100 m³/s)."
+        });
+      }
+    }
+
+    function dispararAlertaSistema(estacaoNome, vazao, patamar) {
+      tocarSomAlerta();
+      const titulo = `⚠️ ALERTA DE VAZÃO: ${estacaoNome}`;
+      const mensagem = `Vazão atingiu ${vazao} m³/s (Patamar de ${patamar} m³/s ultrapassado).`;
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(titulo, { body: mensagem });
+      }
+    }
+
+    function formatarDataBR(data) {
+      const d = String(data.getDate()).padStart(2, '0');
+      const m = String(data.getMonth() + 1).padStart(2, '0');
+      const a = data.getFullYear();
+      return `${d}/${m}/${a}`;
+    }
+
+    async function buscarEstacao(codigo) {
+      const hoje = new Date();
+      const ontem = new Date(hoje);
+      ontem.setDate(hoje.getDate() - 1);
+
+      const inicio = formatarDataBR(ontem);
+      const fim = formatarDataBR(hoje);
+
+      // Consulta diretamente a função interna hospedada no seu Netlify
+      const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}&inicio=${inicio}&fim=${fim}`);
+      if (!resp.ok) throw new Error("Falha na função ANA");
+      const xmlTexto = await resp.text();
+
+      const parser = new DOMParser();
+      const xml = parser.parseFromString(xmlTexto, "text/xml");
+      const registros = xml.getElementsByTagName("DadosHidrometereologicos");
+
+      if (!registros || registros.length === 0) return null;
+
+      const ultimo = registros[0];
+      const lerTag = (tag) => {
+        const el = ultimo.getElementsByTagName(tag)[0];
+        return el && el.textContent.trim() ? el.textContent.trim() : "N/D";
+      };
+
+      const vazaoStr = lerTag("Vazao");
+      const vazaoNum = parseFloat(vazaoStr.replace(",", "."));
+
+      return {
+        dataHora: lerTag("DataHora"),
+        vazao: vazaoStr,
+        vazaoNum: vazaoNum,
+        nivel: lerTag("Nivel"),
+        chuva: lerTag("Chuva")
+      };
+    }
+
+    async function atualizarTudo() {
+      const btn = document.getElementById("btnAtualizar");
+      const status = document.getElementById("statusGeral");
+      const lista = document.getElementById("listaEstacoes");
+      const banner = document.getElementById("bannerAlerta");
+
+      btn.disabled = true;
+      status.textContent = "Consultando telemetria da ANA...";
+
+      // Recupera os últimos patamares alertados salvos no navegador
+      const patamaresSalvos = JSON.parse(localStorage.getItem("patamares_paraiba") || "{}");
+      let mensagensBanner = [];
+      let htmlCards = "";
+
+      for (const est of ESTACOES) {
+        try {
+          const dado = await buscarEstacao(est.codigo);
+          if (dado) {
+            const patamarAtual = calcularPatamar(dado.vazaoNum);
+            const patamarAnterior = patamaresSalvos[est.codigo] || 0;
+            const emAlerta = patamarAtual >= VAZAO_BASE_ALERTA;
+
+            // Dispara alerta se subiu para um novo degrau de 100 m³/s (700, 800, 900...)
+            if (patamarAtual > patamarAnterior) {
+              dispararAlertaSistema(est.nome, dado.vazao, patamarAtual);
+            }
+
+            // Atualiza o patamar salvo (se baixar abaixo de 700, zera para alertar de novo se subir)
+            patamaresSalvos[est.codigo] = patamarAtual;
+
+            if (emAlerta) {
+              mensagensBanner.push(`${est.nome}: ${dado.vazao} m³/s (Patamar ${patamarAtual}+)`);
+            }
+
+            htmlCards += `
+              <div class="card ${emAlerta ? 'danger' : ''}">
+                <div class="card-header">
+                  <span>
+                    ${est.nome}
+                    ${emAlerta ? `<span class="badge-danger">PATAMAR ${patamarAtual}+ m³/s</span>` : ''}
+                  </span>
+                  <span class="code">Estação ${est.codigo}</span>
+                </div>
+                <div class="metrics">
+                  <div>
+                    <div class="metric-label">Vazão</div>
+                    <div class="metric-val ${emAlerta ? 'critical' : ''}">${dado.vazao} m³/s</div>
+                  </div>
+                  <div>
+                    <div class="metric-label">Nível</div>
+                    <div class="metric-val">${dado.nivel} cm</div>
+                  </div>
+                  <div>
+                    <div class="metric-label">Chuva</div>
+                    <div class="metric-val">${dado.chuva} mm</div>
+                  </div>
+                </div>
+                <div class="timestamp">Leitura ANA: ${dado.dataHora}</div>
+              </div>
+            `;
+          } else {
+            htmlCards += `
+              <div class="card warn">
+                <div class="card-header">
+                  <span>${est.nome}</span>
+                  <span class="code">${est.codigo}</span>
+                </div>
+                <div>Sem dados telemétricos nas últimas 24h.</div>
+              </div>
+            `;
+          }
+        } catch (e) {
+          htmlCards += `
+            <div class="card warn">
+              <div class="card-header">
+                <span>${est.nome}</span>
+                <span class="code">${est.codigo}</span>
+              </div>
+              <div>Erro ao conectar com o servidor da ANA.</div>
+            </div>
+          `;
+        }
+      }
+
+      localStorage.setItem("patamares_paraiba", JSON.stringify(patamaresSalvos));
+
+      if (mensagensBanner.length > 0) {
+        banner.innerHTML = `⚠️ <strong>Atenção — Vazão elevada:</strong><br>` + mensagensBanner.join(" • ");
+        banner.classList.add("active");
+      } else {
+        banner.classList.remove("active");
+      }
+
+      lista.innerHTML = htmlCards;
+      status.textContent = `Última verificação: ${new Date().toLocaleTimeString("pt-BR")}`;
+      btn.disabled = false;
+    }
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js");
+    }
+
+    atualizarTudo();
+    setInterval(atualizarTudo, 900000); // Verifica a cada 15 minutos
+  </script>
+</body>
+</html>
