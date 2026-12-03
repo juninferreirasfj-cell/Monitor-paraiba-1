@@ -154,6 +154,7 @@
       margin-top: 4px;
     }
     .timestamp { font-size: 0.76rem; color: var(--muted); margin-top: 10px; text-align: right; }
+    .timestamp.offline { color: #fbbf24; }
   </style>
 </head>
 <body>
@@ -237,14 +238,6 @@
       }
     }
 
-    function formatarDataBR(data) {
-      const d = String(data.getDate()).padStart(2, '0');
-      const m = String(data.getMonth() + 1).padStart(2, '0');
-      const a = data.getFullYear();
-      return `${d}/${m}/${a}`;
-    }
-
-    // Traduz código climático WMO da Open-Meteo para português com ícone
     function descreverClima(code) {
       if (code === 0) return "☀️ Céu limpo";
       if (code >= 1 && code <= 3) return "⛅ Parcialmente nublado";
@@ -256,7 +249,6 @@
       return "☁️ Nublado";
     }
 
-    // Busca previsão do tempo atual e chuva prevista nas próximas horas via Open-Meteo
     async function buscarClima(lat, lon) {
       try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&hourly=precipitation_probability,precipitation&forecast_days=1&timezone=America%2FSao_Paulo`;
@@ -267,7 +259,6 @@
         const temp = Math.round(dados.current.temperature_2m);
         const desc = descreverClima(dados.current.weather_code);
         
-        // Pega a maior probabilidade de chuva e soma de mm nas próximas 6 horas
         const horaAtual = new Date().getHours();
         const probs = dados.hourly.precipitation_probability.slice(horaAtual, horaAtual + 6);
         const mms = dados.hourly.precipitation.slice(horaAtual, horaAtual + 6);
@@ -281,68 +272,76 @@
     }
 
     async function buscarEstacao(codigo) {
-      const hoje = new Date();
-      const ontem = new Date(hoje);
-      ontem.setDate(hoje.getDate() - 1);
-      const amanha = new Date(hoje);
-      amanha.setDate(hoje.getDate() + 1);
+      const cacheKey = `ultima_leitura_${codigo}`;
 
-      const inicio = formatarDataBR(ontem);
-      const fim = formatarDataBR(amanha);
-
-      const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}&inicio=${inicio}&fim=${fim}&t=${Date.now()}`, {
-        cache: "no-store"
-      });
-      if (!resp.ok) throw new Error("Falha na função ANA");
-      const xmlTexto = await resp.text();
-
-      const parser = new DOMParser();
-      const xml = parser.parseFromString(xmlTexto, "text/xml");
-      const registros = Array.from(xml.getElementsByTagName("DadosHidrometereologicos"));
-
-      if (!registros || registros.length === 0) return null;
-
-      // Extrai todos os registros válidos com timestamp e ordena do mais recente para o mais antigo
-      const leiturasValidas = [];
-      for (const reg of registros) {
-        const dataStr = reg.getElementsByTagName("DataHora")[0]?.textContent?.trim();
-        const vazaoStr = reg.getElementsByTagName("Vazao")[0]?.textContent?.trim();
-        if (!dataStr || !vazaoStr) continue;
-
-        const ts = Date.parse(dataStr.replace(" ", "T"));
-        const vazaoNum = parseFloat(vazaoStr.replace(",", "."));
-        if (!isNaN(ts) && !isNaN(vazaoNum)) {
-          leiturasValidas.push({
-            ts,
-            dataHora: dataStr,
-            vazao: vazaoStr,
-            vazaoNum,
-            nivel: reg.getElementsByTagName("Nivel")[0]?.textContent?.trim() || "N/D",
-            chuva: reg.getElementsByTagName("Chuva")[0]?.textContent?.trim() || "N/D"
-          });
+      try {
+        const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}`);
+        if (!resp.ok) {
+          const erroTexto = await resp.text();
+          throw new Error(erroTexto || `Erro ${resp.status}`);
         }
-      }
+        const xmlTexto = await resp.text();
 
-      if (leiturasValidas.length === 0) return null;
+        const parser = new DOMParser();
+        const xml = parser.parseFromString(xmlTexto, "text/xml");
+        const registros = Array.from(xml.getElementsByTagName("DadosHidrometereologicos"));
 
-      // Ordena decrescente por data/hora (posição 0 = mais recente, posição 1 = imediatamente anterior)
-      leiturasValidas.sort((a, b) => b.ts - a.ts);
-
-      // Remove eventuais duplicatas exatas de horário
-      const unicas = [];
-      for (const item of leiturasValidas) {
-        if (unicas.length === 0 || unicas[unicas.length - 1].ts !== item.ts) {
-          unicas.push(item);
+        if (!registros || registros.length === 0) {
+          throw new Error("Sem registros no XML");
         }
+
+        const leiturasValidas = [];
+        for (const reg of registros) {
+          const dataStr = reg.getElementsByTagName("DataHora")[0]?.textContent?.trim();
+          const vazaoStr = reg.getElementsByTagName("Vazao")[0]?.textContent?.trim();
+          if (!dataStr || !vazaoStr) continue;
+
+          const ts = Date.parse(dataStr.replace(" ", "T"));
+          const vazaoNum = parseFloat(vazaoStr.replace(",", "."));
+          if (!isNaN(ts) && !isNaN(vazaoNum)) {
+            leiturasValidas.push({
+              ts,
+              dataHora: dataStr,
+              vazao: vazaoStr,
+              vazaoNum,
+              nivel: reg.getElementsByTagName("Nivel")[0]?.textContent?.trim() || "N/D",
+              chuva: reg.getElementsByTagName("Chuva")[0]?.textContent?.trim() || "N/D"
+            });
+          }
+        }
+
+        if (leiturasValidas.length === 0) {
+          throw new Error("Sem medições de vazão válidas");
+        }
+
+        leiturasValidas.sort((a, b) => b.ts - a.ts);
+
+        const unicas = [];
+        for (const item of leiturasValidas) {
+          if (unicas.length === 0 || unicas[unicas.length - 1].ts !== item.ts) {
+            unicas.push(item);
+          }
+        }
+
+        const resultado = {
+          ...unicas[0],
+          anterior: unicas.length > 1 ? unicas[1] : null,
+          offlineCache: false
+        };
+
+        localStorage.setItem(cacheKey, JSON.stringify(resultado));
+        return resultado;
+
+      } catch (erro) {
+        const salvo = localStorage.getItem(cacheKey);
+        if (salvo) {
+          const dadosBackup = JSON.parse(salvo);
+          dadosBackup.offlineCache = true;
+          dadosBackup.motivoFalha = erro.message;
+          return dadosBackup;
+        }
+        throw erro;
       }
-
-      const atual = unicas[0];
-      const anterior = unicas.length > 1 ? unicas[1] : null;
-
-      return {
-        ...atual,
-        anterior: anterior
-      };
     }
 
     async function atualizarTudo() {
@@ -359,20 +358,16 @@
       let htmlCards = "";
 
       for (const est of ESTACOES) {
+        const clima = await buscarClima(est.lat, est.lon);
+        const climaHtml = clima
+          ? `<div class="weather-bar">
+               <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
+               <span class="weather-rain">Próx. 6h: ${clima.maxProb}% chance (${clima.somaMm} mm)</span>
+             </div>`
+          : `<div class="weather-bar"><span class="weather-main">Previsão do tempo indisponível</span></div>`;
+
         try {
-          // Consulta telemetria da ANA e previsão do tempo em paralelo
-          const [dado, clima] = await Promise.all([
-            buscarEstacao(est.codigo),
-            buscarClima(est.lat, est.lon)
-          ]);
-
-          const climaHtml = clima
-            ? `<div class="weather-bar">
-                 <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
-                 <span class="weather-rain">Próx. 6h: ${clima.maxProb}% chance (${clima.somaMm} mm)</span>
-               </div>`
-            : `<div class="weather-bar"><span class="weather-main">Previsão do tempo indisponível</span></div>`;
-
+          const dado = await buscarEstacao(est.codigo);
           if (dado) {
             const patamarAtual = calcularPatamar(dado.vazaoNum);
             const patamarAnterior = patamaresSalvos[est.codigo] || 0;
@@ -388,7 +383,6 @@
               mensagensBanner.push(`${est.nome}: ${dado.vazao} m³/s (Patamar ${patamarAtual}+)`);
             }
 
-            // Define seta de tendência comparando com a medição imediatamente anterior
             let setaHtml = `<span class="trend-flat" title="Estável">—</span>`;
             let anteriorTexto = "Anterior: N/D";
 
@@ -400,6 +394,10 @@
                 setaHtml = `<span class="trend-down" title="Vazão diminuindo">▼</span>`;
               }
             }
+
+            const rodapeLeitura = dado.offlineCache
+              ? `<div class="timestamp offline">⚠️ Instabilidade ANA (${dado.motivoFalha}) — Última leitura salva: ${dado.dataHora}</div>`
+              : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
 
             htmlCards += `
               <div class="card ${emAlerta ? 'danger' : ''}">
@@ -428,18 +426,7 @@
                     <div class="metric-val">${dado.chuva} mm</div>
                   </div>
                 </div>
-                <div class="timestamp">Leitura ANA: ${dado.dataHora}</div>
-              </div>
-            `;
-          } else {
-            htmlCards += `
-              <div class="card warn">
-                <div class="card-header">
-                  <span>${est.nome}</span>
-                  <span class="code">${est.codigo}</span>
-                </div>
-                ${climaHtml}
-                <div>Sem dados telemétricos nas últimas 24h.</div>
+                ${rodapeLeitura}
               </div>
             `;
           }
@@ -450,7 +437,10 @@
                 <span>${est.nome}</span>
                 <span class="code">${est.codigo}</span>
               </div>
-              <div>Erro ao conectar com o servidor da ANA.</div>
+              ${climaHtml}
+              <div style="font-size: 0.85rem; color: #fca5a5;">
+                Falha na consulta ANA (${e.message}). Tente atualizar novamente em instantes.
+              </div>
             </div>
           `;
         }
