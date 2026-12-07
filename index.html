@@ -208,6 +208,7 @@
         <div class="sub">Trecho: Resende → Barra do Piraí (Alerta ≥ 700 m³/s)</div>
       </div>
       <div class="actions">
+        <button class="secondary" id="btnImagem" onclick="gerarImagemInstagram()">📸 Card Instagram</button>
         <button class="secondary" id="btnBoletim" onclick="copiarBoletim()">📋 Copiar Boletim</button>
         <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
         <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
@@ -230,6 +231,7 @@
     const VAZAO_BASE_ALERTA = 700; // Início dos alertas (m³/s)
     const DEGRAU_ALERTA = 100;     // Intervalo de repetição (a cada 100 m³/s)
     let ultimoResumoBoletim = "";
+    let ultimosDadosImagem = [];
 
     function calcularPatamar(vazaoNum) {
       if (isNaN(vazaoNum) || vazaoNum < VAZAO_BASE_ALERTA) return 0;
@@ -299,403 +301,53 @@
       }
     }
 
-    function descreverClima(code) {
-      if (code === 0) return "☀️ Céu limpo";
-      if (code >= 1 && code <= 3) return "⛅ Parcialmente nublado";
-      if (code === 45 || code === 48) return "🌫️ Neblina";
-      if (code >= 51 && code <= 57) return "🌦️ Garoa";
-      if (code >= 61 && code <= 67) return "🌧️ Chuva";
-      if (code >= 80 && code <= 82) return "🌧️ Pancadas de chuva";
-      if (code >= 95 && code <= 99) return "⛈️ Tempestade";
-      return "☁️ Nublado";
+    function desenharRetanguloArredondado(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
     }
 
-    async function buscarClima(lat, lon) {
-      try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&hourly=precipitation_probability,precipitation&forecast_days=2&timezone=America%2FSao_Paulo`;
-        const resp = await fetch(url);
-        if (!resp.ok) return null;
-        const dados = await resp.json();
-
-        const temp = Math.round(dados.current.temperature_2m);
-        const desc = descreverClima(dados.current.weather_code);
-        
-        const horaAtual = new Date().getHours();
-        const probs6h = dados.hourly.precipitation_probability.slice(horaAtual, horaAtual + 6);
-        const mms6h = dados.hourly.precipitation.slice(horaAtual, horaAtual + 6);
-        const mms24h = dados.hourly.precipitation.slice(horaAtual, horaAtual + 24);
-
-        const maxProb = probs6h.length ? Math.max(...probs6h) : 0;
-        const somaMm6h = mms6h.length ? mms6h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
-        const somaMm24h = mms24h.length ? mms24h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
-
-        return { temp, desc, maxProb, somaMm6h, somaMm24h };
-      } catch (e) {
-        return null;
-      }
-    }
-
-    function formatarNivelInfo(nivelStr, anteriorNivelStr) {
-      const nAtual = parseFloat(String(nivelStr).replace(",", "."));
-      if (isNaN(nAtual)) {
-        return { principalHtml: "N/D", textoLimpo: "N/D", variacaoTexto: "" };
+    async function gerarImagemInstagram() {
+      if (!ultimosDadosImagem || ultimosDadosImagem.length === 0) {
+        alert("Aguarde o carregamento dos dados antes de gerar a imagem.");
+        return;
       }
 
-      const ehAltimetrica = nAtual >= 1000;
-      const metros = (nAtual / 100).toFixed(2).replace(".", ",");
-      const principalHtml = ehAltimetrica
-        ? `${metros} m <span class="alt-tag">(alt.)</span>`
-        : `${metros} m`;
-      const textoLimpo = ehAltimetrica ? `${metros} m (alt.)` : `${metros} m`;
-
-      let variacaoTexto = "";
-      const nAnt = parseFloat(String(anteriorNivelStr).replace(",", "."));
-      if (!isNaN(nAnt)) {
-        const diffCm = Math.round(nAtual - nAnt);
-        if (diffCm > 0) variacaoTexto = `+${diffCm} cm`;
-        else if (diffCm < 0) variacaoTexto = `${diffCm} cm`;
-        else variacaoTexto = "Estável (0 cm)";
-      }
-
-      return { principalHtml, textoLimpo, variacaoTexto };
-    }
-
-    function gerarSparklineSvg(serieHistorica) {
-      if (!serieHistorica || serieHistorica.length < 2) return "";
-
-      const valores = serieHistorica.map(item => item.vazaoNum);
-      const min = Math.min(...valores);
-      const max = Math.max(...valores);
-      const amplitude = max - min;
-
-      const largura = 220;
-      const altura = 24;
-      const pad = 3;
-
-      const pontos = valores.map((v, i) => {
-        const x = pad + (i / (valores.length - 1)) * (largura - pad * 2);
-        const y = amplitude === 0
-          ? altura / 2
-          : altura - pad - ((v - min) / amplitude) * (altura - pad * 2);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      });
-
-      const primeiro = valores[0];
-      const ultimo = valores[valores.length - 1];
-      let corLinha = "#38bdf8";
-      if (ultimo > primeiro) corLinha = "#ef4444";
-      else if (ultimo < primeiro) corLinha = "#22c55e";
-
-      const ultimoPonto = pontos[pontos.length - 1].split(",");
-      const horaIni = serieHistorica[0].dataHora.slice(11, 16);
-      const horaFim = serieHistorica[serieHistorica.length - 1].dataHora.slice(11, 16);
-
-      return `
-        <div class="sparkline-box">
-          <span class="sparkline-label">Tendência (${horaIni} → ${horaFim})</span>
-          <svg class="sparkline-svg" viewBox="0 0 ${largura} ${altura}" preserveAspectRatio="none">
-            <polyline fill="none" stroke="${corLinha}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pontos.join(" ")}" />
-            <circle cx="${ultimoPonto[0]}" cy="${ultimoPonto[1]}" r="2.8" fill="${corLinha}" />
-          </svg>
-        </div>
-      `;
-    }
-
-    async function buscarEstacao(codigo) {
-      const cacheKey = `ultima_leitura_${codigo}`;
-
-      try {
-        const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}`);
-        if (!resp.ok) {
-          const erroTexto = await resp.text();
-          throw new Error(erroTexto || `Erro ${resp.status}`);
-        }
-        const xmlTexto = await resp.text();
-
-        const parser = new DOMParser();
-        const xml = parser.parseFromString(xmlTexto, "text/xml");
-        const registros = Array.from(xml.getElementsByTagName("DadosHidrometereologicos"));
-
-        if (!registros || registros.length === 0) {
-          throw new Error("Sem registros no XML");
-        }
-
-        const leiturasValidas = [];
-        for (const reg of registros) {
-          const dataStr = reg.getElementsByTagName("DataHora")[0]?.textContent?.trim();
-          const vazaoStr = reg.getElementsByTagName("Vazao")[0]?.textContent?.trim();
-          if (!dataStr || !vazaoStr) continue;
-
-          const ts = Date.parse(dataStr.replace(" ", "T"));
-          const vazaoNum = parseFloat(vazaoStr.replace(",", "."));
-          if (!isNaN(ts) && !isNaN(vazaoNum)) {
-            leiturasValidas.push({
-              ts,
-              dataHora: dataStr,
-              vazao: vazaoStr,
-              vazaoNum,
-              nivel: reg.getElementsByTagName("Nivel")[0]?.textContent?.trim() || "N/D",
-              chuva: reg.getElementsByTagName("Chuva")[0]?.textContent?.trim() || "N/D"
-            });
-          }
-        }
-
-        if (leiturasValidas.length === 0) {
-          throw new Error("Sem medições de vazão válidas");
-        }
-
-        leiturasValidas.sort((a, b) => b.ts - a.ts);
-
-        const unicas = [];
-        for (const item of leiturasValidas) {
-          if (unicas.length === 0 || unicas[unicas.length - 1].ts !== item.ts) {
-            unicas.push(item);
-          }
-        }
-
-        // Soma todas as leituras válidas de chuva do dia presentes no XML
-        let somaChuvaHoje = 0;
-        let temSensorChuva = false;
-        for (const item of unicas) {
-          const chNum = parseFloat(String(item.chuva).replace(",", "."));
-          if (!isNaN(chNum)) {
-            somaChuvaHoje += chNum;
-            temSensorChuva = true;
-          }
-        }
-
-        // Série cronológica (até últimas 12 leituras) para o mini gráfico
-        const serieHistorica = unicas
-          .slice(0, 12)
-          .reverse()
-          .map(u => ({ dataHora: u.dataHora, vazaoNum: u.vazaoNum }));
-
-        const resultado = {
-          ...unicas[0],
-          anterior: unicas.length > 1 ? unicas[1] : null,
-          chuvaAcumuladaHoje: temSensorChuva ? somaChuvaHoje.toFixed(1) : null,
-          serieHistorica,
-          offlineCache: false
-        };
-
-        localStorage.setItem(cacheKey, JSON.stringify(resultado));
-        return resultado;
-
-      } catch (erro) {
-        const salvo = localStorage.getItem(cacheKey);
-        if (salvo) {
-          const dadosBackup = JSON.parse(salvo);
-          dadosBackup.offlineCache = true;
-          dadosBackup.motivoFalha = erro.message;
-          return dadosBackup;
-        }
-        throw erro;
-      }
-    }
-
-    async function atualizarTudo() {
-      const btn = document.getElementById("btnAtualizar");
-      const status = document.getElementById("statusGeral");
-      const lista = document.getElementById("listaEstacoes");
-      const banner = document.getElementById("bannerAlerta");
-
+      const btn = document.getElementById("btnImagem");
+      const textoOriginal = btn.textContent;
+      btn.textContent = "⏳ Gerando...";
       btn.disabled = true;
-      status.textContent = "Consultando telemetria da ANA e previsão do tempo...";
 
-      const patamaresSalvos = JSON.parse(localStorage.getItem("patamares_paraiba") || "{}");
-      let mensagensBanner = [];
-      let alertasMontante = [];
-      let linhasBoletim = [
-        `🌊 *BOLETIM RIO PARAÍBA DO SUL*`,
-        `🕒 ${new Date().toLocaleString("pt-BR")}\n`
-      ];
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1080;
+        canvas.height = 1350; // Proporção 4:5 ideal para Feed e Stories
+        const ctx = canvas.getContext("2d");
 
-      let htmlCards = "";
+        // Fundo escuro gradiente
+        const grad = ctx.createLinearGradient(0, 0, 0, 1350);
+        grad.addColorStop(0, "#0f172a");
+        grad.addColorStop(1, "#090d16");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1080, 1350);
 
-      // Consulta sequencial (uma estação por vez) para não sobrecarregar o servidor da ANA
-      for (const est of ESTACOES) {
-        const clima = await buscarClima(est.lat, est.lon);
-        let dado = null;
-        let erro = null;
+        // Cabeçalho
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+        ctx.fillText("MONITORAMENTO HIDROLÓGICO", 60, 82);
 
-        try {
-          dado = await buscarEstacao(est.codigo);
-        } catch (e) {
-          erro = e;
-        }
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "800 54px system-ui, -apple-system, sans-serif";
+        ctx.fillText("Rio Paraíba do Sul", 60, 142);
 
-        const climaHtml = clima
-          ? `<div class="weather-bar">
-               <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
-               <span class="weather-rain">6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm</span>
-             </div>`
-          : `<div class="weather-bar"><span class="weather-main">Previsão do tempo indisponível</span></div>`;
-
-        if (dado) {
-          const patamarAtual = calcularPatamar(dado.vazaoNum);
-          const patamarAnterior = patamaresSalvos[est.codigo] || 0;
-          const emAlerta = patamarAtual >= VAZAO_BASE_ALERTA;
-
-          if (patamarAtual > patamarAnterior) {
-            dispararAlertaSistema(est.nome, dado.vazao, patamarAtual);
-          }
-
-          patamaresSalvos[est.codigo] = patamarAtual;
-
-          if (emAlerta) {
-            mensagensBanner.push(`${est.nome}: ${dado.vazao} m³/s (Patamar ${patamarAtual}+)`);
-          }
-
-          // Taxa de variação horária (m³/s/h)
-          let setaHtml = `<span class="trend-flat" title="Estável">—</span>`;
-          let anteriorTexto = "Anterior: N/D";
-          let taxaHora = 0;
-
-          if (dado.anterior) {
-            anteriorTexto = `Anterior: ${dado.anterior.vazao} m³/s`;
-            const diffVazao = dado.vazaoNum - dado.anterior.vazaoNum;
-            const diffHoras = Math.max(1, (dado.ts - dado.anterior.ts) / 3600000);
-            taxaHora = diffVazao / diffHoras;
-
-            if (diffVazao > 0.05) {
-              setaHtml = `<span class="trend-up" title="Vazão subindo">▲ +${taxaHora.toFixed(1)} m³/s/h</span>`;
-            } else if (diffVazao < -0.05) {
-              setaHtml = `<span class="trend-down" title="Vazão diminuindo">▼ ${taxaHora.toFixed(1)} m³/s/h</span>`;
-            }
-          }
-
-          // Detecta elevação relevante a montante (Resende, Barra Mansa ou Volta Redonda)
-          if (est.codigo !== "58318002" && (emAlerta || taxaHora >= 30)) {
-            alertasMontante.push(`${est.nome} (${dado.vazao} m³/s${taxaHora >= 30 ? `, +${taxaHora.toFixed(0)} m³/s/h` : ""})`);
-          }
-
-          // Formatação inteligente de Nível
-          const nivelInfo = formatarNivelInfo(dado.nivel, dado.anterior?.nivel);
-          const nivelSubHtml = nivelInfo.variacaoTexto
-            ? `<div class="prev-reading">${nivelInfo.variacaoTexto}</div>`
-            : "";
-
-          // Coluna de Chuva Híbrida (trata null e undefined do cache antigo)
-          const temChuvaAna = dado.chuvaAcumuladaHoje !== null && dado.chuvaAcumuladaHoje !== undefined;
-          let chuvaLabel = "Chuva Hoje (ANA)";
-          let chuvaVal = temChuvaAna ? `${dado.chuvaAcumuladaHoje} mm` : "N/D";
-          let chuvaSub = "Acumulado no dia";
-
-          if (!temChuvaAna) {
-            chuvaLabel = "Chuva Prev. (24h)";
-            chuvaVal = clima ? `${clima.somaMm24h} mm` : "N/D";
-            chuvaSub = dado.offlineCache ? "Previsão (cache antigo)" : "Sem pluviômetro ANA";
-          }
-
-          // Mini gráfico de tendência
-          const sparklineHtml = gerarSparklineSvg(dado.serieHistorica);
-
-          // Aviso de onda a montante exclusivo no cartão de Barra do Piraí
-          const avisoMontanteHtml = (est.codigo === "58318002" && alertasMontante.length > 0)
-            ? `<div class="upstream-alert">⚠️ Elevação detectada a montante: ${alertasMontante.join(" • ")} — reflexo esperado nas próximas horas.</div>`
-            : "";
-
-          const rodapeLeitura = dado.offlineCache
-            ? `<div class="timestamp offline">⚠️ Instabilidade ANA (${dado.motivoFalha}) — Última leitura salva: ${dado.dataHora}</div>`
-            : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
-
-          linhasBoletim.push(
-            `📍 *${est.nome}*: ${dado.vazao} m³/s | Nível: ${nivelInfo.textoLimpo} | ${chuvaLabel}: ${chuvaVal} (${dado.dataHora.slice(11, 16)})`
-          );
-
-          htmlCards += `
-            <div class="card ${emAlerta ? 'danger' : ''}">
-              <div class="card-header">
-                <span>
-                  ${est.nome}
-                  ${emAlerta ? `<span class="badge-danger">PATAMAR ${patamarAtual}+ m³/s</span>` : ''}
-                </span>
-                <span class="code">Estação ${est.codigo}</span>
-              </div>
-              ${avisoMontanteHtml}
-              ${climaHtml}
-              <div class="metrics">
-                <div>
-                  <div class="metric-label">Vazão Atual</div>
-                  <div class="metric-val ${emAlerta ? 'critical' : ''}">
-                    ${dado.vazao} m³/s ${setaHtml}
-                  </div>
-                  <div class="prev-reading">${anteriorTexto}</div>
-                </div>
-                <div>
-                  <div class="metric-label">Nível (Cota)</div>
-                  <div class="metric-val">${nivelInfo.principalHtml}</div>
-                  ${nivelSubHtml}
-                </div>
-                <div>
-                  <div class="metric-label">${chuvaLabel}</div>
-                  <div class="metric-val">${chuvaVal}</div>
-                  <div class="prev-reading">${chuvaSub}</div>
-                </div>
-              </div>
-              ${sparklineHtml}
-              ${rodapeLeitura}
-            </div>
-          `;
-        } else {
-          linhasBoletim.push(`📍 *${est.nome}*: Sem dados ANA no momento`);
-          htmlCards += `
-            <div class="card warn">
-              <div class="card-header">
-                <span>${est.nome}</span>
-                <span class="code">${est.codigo}</span>
-              </div>
-              ${climaHtml}
-              <div style="font-size: 0.85rem; color: #fca5a5;">
-                Falha na consulta ANA (${erro.message}). Tente atualizar novamente em instantes.
-              </div>
-            </div>
-          `;
-        }
-      }
-
-      ultimoResumoBoletim = linhasBoletim.join("\n");
-      localStorage.setItem("patamares_paraiba", JSON.stringify(patamaresSalvos));
-
-      if (mensagensBanner.length > 0) {
-        banner.innerHTML = `⚠️ <strong>Atenção — Vazão elevada:</strong><br>` + mensagensBanner.join(" • ");
-        banner.classList.add("active");
-      } else {
-        banner.classList.remove("active");
-      }
-
-      lista.innerHTML = htmlCards;
-      status.textContent = `Última verificação: ${new Date().toLocaleTimeString("pt-BR")}`;
-      btn.disabled = false;
-    }
-
-    if ("Notification" in window && Notification.permission === "granted") {
-      document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
-    }
-
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js");
-    }
-
-    atualizarTudo();
-
-    function agendarProximaAtualizacao() {
-      const agora = new Date();
-      const alvo = new Date(agora);
-      alvo.setMinutes(41, 5, 0); // :41m05s de cada hora (logo após o cache :40 do servidor)
-
-      if (agora >= alvo) {
-        alvo.setHours(alvo.getHours() + 1);
-      }
-
-      const msRestantes = alvo.getTime() - agora.getTime();
-      setTimeout(() => {
-        atualizarTudo();
-        agendarProximaAtualizacao();
-      }, msRestantes);
-    }
-
-    agendarProximaAtualizacao();
-  </script>
-</body>
-</html>
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "500 26px system-ui, -apple-system, sans-serif";
+        const agoraStr = new Date().toLocaleString("pt-BR", {
+          day: "2-digit", month: "2-digit", year: "numeric",
+          hour: "2-digit", minute: "2-digit"
+        });
+        ctx.fill
