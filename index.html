@@ -510,22 +510,20 @@
         `🕒 ${new Date().toLocaleString("pt-BR")}\n`
       ];
 
-      // Busca paralela de clima e telemetria para carregamento mais rápido
-      const resultados = await Promise.all(
-        ESTACOES.map(async (est) => {
-          const clima = await buscarClima(est.lat, est.lon);
-          try {
-            const dado = await buscarEstacao(est.codigo);
-            return { est, clima, dado, erro: null };
-          } catch (erro) {
-            return { est, clima, dado: null, erro };
-          }
-        })
-      );
-
       let htmlCards = "";
 
-      for (const { est, clima, dado, erro } of resultados) {
+      // Consulta sequencial (uma estação por vez) para não sobrecarregar o servidor da ANA
+      for (const est of ESTACOES) {
+        const clima = await buscarClima(est.lat, est.lon);
+        let dado = null;
+        let erro = null;
+
+        try {
+          dado = await buscarEstacao(est.codigo);
+        } catch (e) {
+          erro = e;
+        }
+
         const climaHtml = clima
           ? `<div class="weather-bar">
                <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
@@ -577,15 +575,16 @@
             ? `<div class="prev-reading">${nivelInfo.variacaoTexto}</div>`
             : "";
 
-          // Coluna de Chuva Híbrida (Acumulado Hoje ANA ou Previsto 24h Open-Meteo)
+          // Coluna de Chuva Híbrida (trata null e undefined do cache antigo)
+          const temChuvaAna = dado.chuvaAcumuladaHoje !== null && dado.chuvaAcumuladaHoje !== undefined;
           let chuvaLabel = "Chuva Hoje (ANA)";
-          let chuvaVal = dado.chuvaAcumuladaHoje !== null ? `${dado.chuvaAcumuladaHoje} mm` : "N/D";
+          let chuvaVal = temChuvaAna ? `${dado.chuvaAcumuladaHoje} mm` : "N/D";
           let chuvaSub = "Acumulado no dia";
 
-          if (dado.chuvaAcumuladaHoje === null) {
+          if (!temChuvaAna) {
             chuvaLabel = "Chuva Prev. (24h)";
             chuvaVal = clima ? `${clima.somaMm24h} mm` : "N/D";
-            chuvaSub = "Sem pluviômetro ANA";
+            chuvaSub = dado.offlineCache ? "Previsão (cache antigo)" : "Sem pluviômetro ANA";
           }
 
           // Mini gráfico de tendência
