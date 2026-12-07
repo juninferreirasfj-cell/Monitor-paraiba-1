@@ -154,4 +154,1179 @@
       flex-wrap: wrap;
       gap: 8px;
     }
-    .
+    .badge-danger {
+      background: var(--danger);
+      color: white;
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 99px;
+    }
+    .badge-inmet-card {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 99px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .badge-inmet-1 {
+      background: rgba(234, 179, 8, 0.18);
+      border: 1px solid rgba(234, 179, 8, 0.55);
+      color: #fde047;
+    }
+    .badge-inmet-2 {
+      background: rgba(249, 115, 22, 0.22);
+      border: 1px solid rgba(249, 115, 22, 0.65);
+      color: #fdba74;
+    }
+    .badge-inmet-3 {
+      background: rgba(239, 68, 68, 0.25);
+      border: 1px solid rgba(239, 68, 68, 0.7);
+      color: #fca5a5;
+    }
+    .code { color: var(--muted); font-size: 0.82rem; font-weight: 400; }
+    .upstream-alert {
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .weather-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      padding: 8px 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      font-size: 0.84rem;
+      color: #e2e8f0;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .weather-main { font-weight: 600; }
+    .weather-rain { color: var(--accent); font-weight: 600; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.5);
+      padding: 10px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .metric-label { font-size: 0.75rem; color: var(--muted); }
+    .metric-val {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .metric-val.critical { color: #f87171; }
+    .alt-tag {
+      font-size: 0.7rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .trend-up { color: #ef4444; font-size: 0.82rem; font-weight: 800; }
+    .trend-down { color: #22c55e; font-size: 0.82rem; font-weight: 800; }
+    .trend-flat { color: #94a3b8; font-size: 0.82rem; }
+    .prev-reading {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .sparkline-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 10px;
+      padding: 6px 10px;
+      background: rgba(15, 23, 42, 0.35);
+      border-radius: 8px;
+      gap: 10px;
+    }
+    .sparkline-label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .sparkline-svg {
+      flex: 1;
+      height: 26px;
+      max-width: 240px;
+      overflow: visible;
+    }
+    .timestamp { font-size: 0.76rem; color: var(--muted); margin-top: 10px; text-align: right; }
+    .timestamp.offline { color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Rio Paraíba do Sul</h1>
+        <div class="sub">Trecho: Resende → Barra do Piraí (Alerta ≥ 700 m³/s)</div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="btnImagem" onclick="gerarImagemInstagram()">📸 Card Instagram</button>
+        <button class="secondary" id="btnBoletim" onclick="copiarBoletim()">📋 Copiar Boletim</button>
+        <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
+        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
+      </div>
+    </header>
+
+    <div class="status" id="statusGeral">Iniciando consulta...</div>
+    <div class="alert-banner" id="bannerAlerta"></div>
+    <div class="inmet-banner" id="bannerInmet"></div>
+    <div class="grid" id="listaEstacoes"></div>
+  </div>
+
+  <script>
+    const ESTACOES = [
+      { codigo: "58242000", nome: "Resende", lat: -22.4689, lon: -44.4467 },
+      { codigo: "58300000", nome: "Barra Mansa", lat: -22.5442, lon: -44.1714 },
+      { codigo: "58305000", nome: "Volta Redonda", lat: -22.5231, lon: -44.1042 },
+      { codigo: "58318002", nome: "Barra do Piraí", lat: -22.4700, lon: -43.8256 }
+    ];
+
+    const IBGE_PARA_CIDADE = {
+      "3304201": "Resende",
+      "3300407": "Barra Mansa",
+      "3306305": "Volta Redonda",
+      "3300308": "Barra do Piraí"
+    };
+
+    const VAZAO_BASE_ALERTA = 700;
+    const DEGRAU_ALERTA = 100;
+    let ultimoResumoBoletim = "";
+    let ultimosDadosImagem = [];
+    let ultimoDestaqueInmetImagem = null;
+
+    function calcularPatamar(vazaoNum) {
+      if (isNaN(vazaoNum) || vazaoNum < VAZAO_BASE_ALERTA) return 0;
+      return Math.floor(vazaoNum / DEGRAU_ALERTA) * DEGRAU_ALERTA;
+    }
+
+    function tocarSomAlerta() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const tocarBipe = (inicio, freq) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, ctx.currentTime + inicio);
+          gain.gain.setValueAtTime(0.3, ctx.currentTime + inicio);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + inicio + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + inicio);
+          osc.stop(ctx.currentTime + inicio + 0.35);
+        };
+        tocarBipe(0, 880);
+        tocarBipe(0.4, 1100);
+      } catch (e) {
+        console.log("Áudio bloqueado.");
+      }
+    }
+
+    async function ativarNotificacoes() {
+      tocarSomAlerta();
+      if (!("Notification" in window)) {
+        alert("Este navegador não suporta notificações.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
+        new Notification("Monitor Paraíba do Sul", {
+          body: "Alertas ativados para vazões ≥ 700 m³/s e avisos meteorológicos graves (INMET)."
+        });
+      }
+    }
+
+    function dispararAlertaSistema(estacaoNome, vazao, patamar) {
+      tocarSomAlerta();
+      const titulo = `⚠️ ALERTA DE VAZÃO: ${estacaoNome}`;
+      const mensagem = `Vazão atingiu ${vazao} m³/s (Patamar de ${patamar} m³/s ultrapassado).`;
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(titulo, { body: mensagem });
+      }
+    }
+
+    function formatarDataInmet(dataStr) {
+      if (!dataStr) return "";
+      const iso = dataStr.trim().replace(" ", "T");
+      const dt = new Date(iso);
+      if (isNaN(dt.getTime())) return dataStr;
+
+      const agora = new Date();
+      const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+      const amanha = new Date(hoje);
+      amanha.setDate(hoje.getDate() + 1);
+      const alvo = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+
+      const horaFmt = dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+      if (alvo.getTime() === hoje.getTime()) {
+        return `hoje às ${horaFmt}`;
+      } else if (alvo.getTime() === amanha.getTime()) {
+        return `amanhã às ${horaFmt}`;
+      } else {
+        const diaMes = dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+        return `${diaMes} às ${horaFmt}`;
+      }
+    }
+
+    function obterMetaNivelInmet(alerta) {
+      let nivelNum = Number(alerta.nivel);
+      if (isNaN(nivelNum) || nivelNum < 1) {
+        const sev = String(alerta.severidade || "").toLowerCase();
+        if (sev.includes("grande perigo") || sev.includes("vermelho")) nivelNum = 3;
+        else if (sev.includes("perigo") || sev.includes("laranja")) nivelNum = 2;
+        else nivelNum = 1;
+      }
+
+      if (nivelNum >= 3) {
+        return { nivel: 3, nome: "Grande Perigo", emoji: "🔴", pillClass: "pill-n3" };
+      } else if (nivelNum === 2) {
+        return { nivel: 2, nome: "Perigo", emoji: "🟠", pillClass: "pill-n2" };
+      }
+      return { nivel: 1, nome: "Perigo Potencial", emoji: "🟡", pillClass: "pill-n1" };
+    }
+
+    async function buscarAlertasInmet() {
+      const bannerInmet = document.getElementById("bannerInmet");
+      const alertaPorCidade = {}; // { "Barra do Piraí": { nivel, titulo, emoji, fimFmt } }
+
+      try {
+        const resp = await fetch("https://radarmeteorologico.com.br/api/v1/alertas?uf=RJ");
+        if (!resp.ok) throw new Error("Falha ao consultar alertas INMET");
+        const dados = await resp.json();
+        const lista = Array.isArray(dados) ? dados : (dados.alertas || []);
+
+        const relevantes = [];
+        const idsAtuais = [];
+
+        for (const alerta of lista) {
+          const municipios = alerta.municipios || alerta.geocodes || [];
+          const cidadesAfetadas = [...new Set(
+            municipios
+              .map(m => IBGE_PARA_CIDADE[String(m.codigo_ibge || m)])
+              .filter(Boolean)
+          )];
+
+          if (cidadesAfetadas.length > 0) {
+            const meta = obterMetaNivelInmet(alerta);
+            const titulo = alerta.evento || alerta.descricao || "Aviso Meteorológico";
+            const futuro = Boolean(alerta.futuro);
+            const fimFmt = formatarDataInmet(alerta.fim);
+
+            relevantes.push({
+              id: alerta.id || `${titulo}-${alerta.fim}`,
+              titulo,
+              cidades: cidadesAfetadas,
+              futuro,
+              fimFmt,
+              ...meta
+            });
+
+            idsAtuais.push(alerta.id || `${titulo}-${alerta.fim}`);
+
+            // Vincula o alerta ativo (não futuro) de maior gravidade a cada cidade afetada
+            if (!futuro) {
+              for (const cidade of cidadesAfetadas) {
+                if (!alertaPorCidade[cidade] || meta.nivel > alertaPorCidade[cidade].nivel) {
+                  alertaPorCidade[cidade] = {
+                    nivel: meta.nivel,
+                    titulo,
+                    emoji: meta.emoji,
+                    nivelNome: meta.nome,
+                    fimFmt
+                  };
+                }
+              }
+            }
+          }
+        }
+
+        // Ordena: primeiro os vigentes (futuro: false), depois os mais graves (nivel desc)
+        relevantes.sort((a, b) => {
+          if (a.futuro !== b.futuro) return a.futuro ? 1 : -1;
+          return b.nivel - a.nivel;
+        });
+
+        if (relevantes.length > 0) {
+          const vigentes = relevantes.filter(r => !r.futuro);
+          const futuros = relevantes.filter(r => r.futuro);
+          const baseCor = vigentes.length > 0 ? vigentes : relevantes;
+          const nivelMaxBanner = Math.max(...baseCor.map(r => r.nivel));
+
+          bannerInmet.className = "inmet-banner active " + (
+            nivelMaxBanner === 3 ? "inmet-vermelho" : (nivelMaxBanner === 2 ? "inmet-laranja" : "inmet-amarelo")
+          );
+
+          const linhasHtml = relevantes.map(r => {
+            const statusTag = r.futuro
+              ? `<span class="inmet-pill pill-futuro">Previsto</span>`
+              : `<span class="inmet-pill ${r.pillClass}">${r.nome}</span>`;
+            const prazo = r.fimFmt ? ` (até ${r.fimFmt})` : "";
+            return `
+              <div class="inmet-item ${r.futuro ? "futuro" : ""}">
+                ${statusTag}
+                <span><strong>${r.titulo}:</strong> ${r.cidades.join(", ")}${prazo}</span>
+              </div>
+            `;
+          });
+
+          bannerInmet.innerHTML = `
+            <div class="inmet-header">🌩️ Alertas Oficiais INMET na Bacia</div>
+            ${linhasHtml.join("")}
+          `;
+
+          // Prepara linhas limpas para o Boletim WhatsApp
+          const linhasBoletimInmet = [];
+          if (vigentes.length > 0) {
+            linhasBoletimInmet.push(`🌩️ *ALERTAS OFICIAIS INMET (Em vigor)*`);
+            vigentes.forEach(v => {
+              const prazo = v.fimFmt ? ` (até ${v.fimFmt})` : "";
+              linhasBoletimInmet.push(`${v.emoji} *${v.nome} — ${v.titulo}*${prazo}`);
+            });
+            const todasCidadesVigentes = [...new Set(vigentes.flatMap(v => v.cidades))];
+            linhasBoletimInmet.push(`📍 _Municípios: ${todasCidadesVigentes.join(", ")}_`);
+          }
+          if (futuros.length > 0) {
+            const resumoFuturos = futuros.map(f => `${f.titulo} (${f.fimFmt})`).join("; ");
+            linhasBoletimInmet.push(`📅 _Previsão INMET: ${resumoFuturos}_`);
+          }
+
+          // Define destaque único para o Card Instagram (maior severidade em vigor)
+          const destaqueInsta = vigentes.length > 0 ? vigentes[0] : futuros[0];
+
+          // Notificação nativa apenas para alertas graves novos
+          const alertasNotificados = JSON.parse(localStorage.getItem("inmet_notificados") || "[]");
+          const novoGrave = vigentes.some(v => v.nivel >= 2 && !alertasNotificados.includes(v.id));
+          if (novoGrave) {
+            tocarSomAlerta();
+            if ("Notification" in window && Notification.permission === "granted") {
+              const top = vigentes[0];
+              new Notification(`🌩️ INMET: ${top.titulo} (${top.nome})`, {
+                body: `Municípios: ${top.cidades.join(", ")} (até ${top.fimFmt})`
+              });
+            }
+          }
+          localStorage.setItem("inmet_notificados", JSON.stringify(idsAtuais));
+
+          return {
+            linhasBoletim: linhasBoletimInmet,
+            alertaPorCidade,
+            destaqueInsta
+          };
+        } else {
+          bannerInmet.className = "inmet-banner";
+          bannerInmet.innerHTML = "";
+          localStorage.removeItem("inmet_notificados");
+          return { linhasBoletim: [], alertaPorCidade: {}, destaqueInsta: null };
+        }
+      } catch (e) {
+        bannerInmet.className = "inmet-banner";
+        return { linhasBoletim: [], alertaPorCidade: {}, destaqueInsta: null };
+      }
+    }
+
+    async function copiarBoletim() {
+      if (!ultimoResumoBoletim) {
+        alert("Aguarde o carregamento dos dados antes de copiar o boletim.");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(ultimoResumoBoletim);
+        const btn = document.getElementById("btnBoletim");
+        const textoOriginal = btn.textContent;
+        btn.textContent = "✅ Copiado!";
+        setTimeout(() => { btn.textContent = textoOriginal; }, 2500);
+      } catch (e) {
+        alert("Não foi possível copiar automaticamente.");
+      }
+    }
+
+    function desenharRetanguloArredondado(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    async function gerarImagemInstagram() {
+      if (!ultimosDadosImagem || ultimosDadosImagem.length === 0) {
+        alert("Aguarde o carregamento dos dados antes de gerar a imagem.");
+        return;
+      }
+
+      const btn = document.getElementById("btnImagem");
+      const textoOriginal = btn.textContent;
+      btn.textContent = "⏳ Gerando...";
+      btn.disabled = true;
+
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1080;
+        canvas.height = 1920;
+        const ctx = canvas.getContext("2d");
+
+        // Fundo escuro gradiente
+        const grad = ctx.createLinearGradient(0, 0, 0, 1920);
+        grad.addColorStop(0, "#0f172a");
+        grad.addColorStop(1, "#090d16");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1080, 1920);
+
+        // Cabeçalho
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+        ctx.fillText("MONITORAMENTO HIDROLÓGICO", 56, 74);
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "800 54px system-ui, -apple-system, sans-serif";
+        ctx.fillText("Rio Paraíba do Sul", 56, 130);
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "500 24px system-ui, -apple-system, sans-serif";
+        const agoraStr = new Date().toLocaleString("pt-BR", {
+          day: "2-digit", month: "2-digit", year: "numeric",
+          hour: "2-digit", minute: "2-digit"
+        });
+        ctx.fillText(`Trecho: Resende → Barra do Piraí  •  Gerado em ${agoraStr}`, 56, 170);
+
+        let yAtual = 204;
+        const temInmet = Boolean(ultimoDestaqueInmetImagem);
+
+        // Faixa de Alerta INMET no topo da arte (quando ativo)
+        if (temInmet) {
+          const av = ultimoDestaqueInmetImagem;
+          const coresInmet = av.nivel === 3
+            ? { bg: "rgba(239, 68, 68, 0.28)", border: "#ef4444", badge: "#ef4444", txt: "#fecaca" }
+            : av.nivel === 2
+              ? { bg: "rgba(249, 115, 22, 0.26)", border: "#f97316", badge: "#f97316", txt: "#fed7aa" }
+              : { bg: "rgba(234, 179, 8, 0.22)", border: "#eab308", badge: "#eab308", txt: "#fef08a" };
+
+          const faixaH = 68;
+          ctx.fillStyle = coresInmet.bg;
+          desenharRetanguloArredondado(ctx, 56, yAtual, 968, faixaH, 14);
+          ctx.fill();
+          ctx.strokeStyle = coresInmet.border;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Pílula de severidade
+          const tagTxt = av.futuro ? "PREVISTO INMET" : `INMET • ${av.nome.toUpperCase()}`;
+          ctx.font = "800 18px system-ui, -apple-system, sans-serif";
+          const tagW = ctx.measureText(tagTxt).width + 26;
+          ctx.fillStyle = coresInmet.badge;
+          desenharRetanguloArredondado(ctx, 74, yAtual + 17, tagW, 34, 8);
+          ctx.fill();
+
+          ctx.fillStyle = av.nivel === 1 && !av.futuro ? "#0f172a" : "#ffffff";
+          ctx.fillText(tagTxt, 87, yAtual + 40);
+
+          // Texto do evento e prazo
+          ctx.fillStyle = coresInmet.txt;
+          ctx.font = "700 22px system-ui, -apple-system, sans-serif";
+          const prazoTxt = av.fimFmt ? ` (até ${av.fimFmt})` : "";
+          ctx.fillText(`${av.titulo}${prazoTxt}`, 74 + tagW + 16, yAtual + 41);
+
+          yAtual += faixaH + 18;
+        }
+
+        const cardH = temInmet ? 372 : 386;
+        const gap = temInmet ? 18 : 22;
+
+        for (const item of ultimosDadosImagem) {
+          // Fundo do cartão
+          ctx.fillStyle = item.emAlerta ? "#2b1620" : "#1e293b";
+          desenharRetanguloArredondado(ctx, 56, yAtual, 968, cardH, 20);
+          ctx.fill();
+
+          // Borda lateral de status
+          ctx.fillStyle = item.emAlerta ? "#ef4444" : "#22c55e";
+          desenharRetanguloArredondado(ctx, 56, yAtual, 12, cardH, 6);
+          ctx.fill();
+
+          // Linha 1: Nome da Cidade + Badges + Código da Estação
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "800 34px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.nome, 92, yAtual + 44);
+          let cursorX = 92 + ctx.measureText(item.nome).width + 14;
+
+          if (item.emAlerta) {
+            ctx.fillStyle = "#ef4444";
+            desenharRetanguloArredondado(ctx, cursorX, yAtual + 18, 230, 32, 16);
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "700 18px system-ui, -apple-system, sans-serif";
+            ctx.fillText(`PATAMAR ${item.patamarAtual}+ m³/s`, cursorX + 14, yAtual + 40);
+            cursorX += 242;
+          }
+
+          if (item.inmetCidade) {
+            const labelInmet = `INMET: ${item.inmetCidade.titulo}`;
+            ctx.font = "700 17px system-ui, -apple-system, sans-serif";
+            const wBadge = ctx.measureText(labelInmet).width + 24;
+            ctx.fillStyle = item.inmetCidade.nivel === 3
+              ? "rgba(239, 68, 68, 0.35)"
+              : item.inmetCidade.nivel === 2
+                ? "rgba(249, 115, 22, 0.32)"
+                : "rgba(234, 179, 8, 0.25)";
+            desenharRetanguloArredondado(ctx, cursorX, yAtual + 19, wBadge, 30, 15);
+            ctx.fill();
+            ctx.fillStyle = item.inmetCidade.nivel === 1 ? "#fde047" : "#fed7aa";
+            ctx.fillText(labelInmet, cursorX + 12, yAtual + 39);
+          }
+
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "500 22px system-ui, -apple-system, sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(`Estação ${item.codigo}`, 996, yAtual + 42);
+          ctx.textAlign = "left";
+
+          // Linha 2: Barra de Previsão do Tempo
+          const yBarraClima = yAtual + 62;
+          ctx.fillStyle = "rgba(56, 189, 248, 0.09)";
+          desenharRetanguloArredondado(ctx, 90, yBarraClima, 908, 44, 10);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = "#e2e8f0";
+          ctx.font = "600 21px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.climaEsq, 108, yBarraClima + 29);
+
+          if (item.climaDir) {
+            ctx.fillStyle = "#38bdf8";
+            ctx.font = "600 20px system-ui, -apple-system, sans-serif";
+            ctx.textAlign = "right";
+            ctx.fillText(item.climaDir, 980, yBarraClima + 29);
+            ctx.textAlign = "left";
+          }
+
+          // Linha 3: Caixa das 3 Métricas Completas
+          const yMetricas = yAtual + 118;
+          ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+          desenharRetanguloArredondado(ctx, 90, yMetricas, 908, 138, 14);
+          ctx.fill();
+
+          // Coluna 1: Vazão Atual + Taxa + Leitura Anterior
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText("Vazão Atual", 114, yMetricas + 28);
+
+          ctx.fillStyle = item.emAlerta ? "#f87171" : "#f8fafc";
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(`${item.vazao} m³/s`, 114, yMetricas + 68);
+
+          if (item.temAnterior) {
+            if (item.taxaHora > 0.05) {
+              ctx.fillStyle = "#ef4444";
+              ctx.font = "700 20px system-ui, -apple-system, sans-serif";
+              ctx.fillText(`▲ +${item.taxaHora.toFixed(1)} m³/s/h`, 114, yMetricas + 96);
+            } else if (item.taxaHora < -0.05) {
+              ctx.fillStyle = "#22c55e";
+              ctx.font = "700 20px system-ui, -apple-system, sans-serif";
+              ctx.fillText(`▼ ${item.taxaHora.toFixed(1)} m³/s/h`, 114, yMetricas + 96);
+            } else {
+              ctx.fillStyle = "#94a3b8";
+              ctx.font = "600 20px system-ui, -apple-system, sans-serif";
+              ctx.fillText("— Estável", 114, yMetricas + 96);
+            }
+          }
+
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.anteriorTexto, 114, yMetricas + 122);
+
+          // Coluna 2: Nível (Cota) + Variação cm
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText("Nível (Cota)", 450, yMetricas + 28);
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.nivelTexto, 450, yMetricas + 68);
+
+          if (item.nivelVar) {
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText(item.nivelVar, 450, yMetricas + 100);
+          }
+
+          // Coluna 3: Chuva + Subtítulo
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaLabel, 750, yMetricas + 28);
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaVal, 750, yMetricas + 68);
+
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaSub, 750, yMetricas + 100);
+
+          // Linha 4: Mini Gráfico de Tendência (Sparkline)
+          const ySpark = yAtual + 268;
+          ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
+          desenharRetanguloArredondado(ctx, 90, ySpark, 908, 50, 10);
+          ctx.fill();
+
+          if (item.serieHistorica && item.serieHistorica.length >= 2) {
+            const horaIni = item.serieHistorica[0].dataHora.slice(11, 16);
+            const horaFim = item.serieHistorica[item.serieHistorica.length - 1].dataHora.slice(11, 16);
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText(`Tendência (${horaIni} → ${horaFim})`, 112, ySpark + 32);
+
+            const valores = item.serieHistorica.map(v => v.vazaoNum);
+            const minV = Math.min(...valores);
+            const maxV = Math.max(...valores);
+            const amp = maxV - minV;
+
+            const xIni = 580;
+            const largGraf = 390;
+            const yTopo = ySpark + 11;
+            const altGraf = 28;
+
+            const corLinha = valores[valores.length - 1] > valores[0]
+              ? "#ef4444"
+              : (valores[valores.length - 1] < valores[0] ? "#22c55e" : "#38bdf8");
+
+            ctx.beginPath();
+            ctx.strokeStyle = corLinha;
+            ctx.lineWidth = 3.5;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+
+            let ultX = xIni;
+            let ultY = yTopo + altGraf / 2;
+
+            valores.forEach((v, idx) => {
+              const px = xIni + (idx / (valores.length - 1)) * largGraf;
+              const py = amp === 0
+                ? yTopo + altGraf / 2
+                : yTopo + altGraf - ((v - minV) / amp) * altGraf;
+              if (idx === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+              ultX = px;
+              ultY = py;
+            });
+            ctx.stroke();
+
+            ctx.fillStyle = corLinha;
+            ctx.beginPath();
+            ctx.arc(ultX, ultY, 5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "#64748b";
+            ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText("Tendência do dia em coleta", 112, ySpark + 32);
+          }
+
+          // Linha 5: Rodapé do cartão (Leitura ANA ou aviso de montante)
+          if (item.avisoMontante) {
+            ctx.fillStyle = "#fde68a";
+            ctx.font = "600 18px system-ui, -apple-system, sans-serif";
+            ctx.fillText(item.avisoMontante, 92, yAtual + cardH - 18);
+          }
+
+          ctx.fillStyle = item.offlineCache ? "#fbbf24" : "#94a3b8";
+          ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+          ctx.textAlign = "right";
+          const txtRodape = item.offlineCache
+            ? `⚠️ Leitura salva: ${item.dataHora}`
+            : `Leitura ANA: ${item.dataHora}`;
+          ctx.fillText(txtRodape, 996, yAtual + cardH - 18);
+          ctx.textAlign = "left";
+
+          yAtual += cardH + gap;
+        }
+
+        // Rodapé geral
+        ctx.fillStyle = "#64748b";
+        ctx.font = "500 22px system-ui, -apple-system, sans-serif";
+        ctx.fillText("Fonte: Telemetria ANA / Open-Meteo / INMET  •  Alerta preventivo ≥ 700 m³/s", 56, 1886);
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        const arquivo = new File([blob], "boletim-paraiba-do-sul.png", { type: "image/png" });
+
+        if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+          await navigator.share({
+            files: [arquivo],
+            title: "Boletim Rio Paraíba do Sul",
+            text: "Monitoramento atualizado do Rio Paraíba do Sul"
+          });
+        } else {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `boletim-paraiba-${new Date().toISOString().slice(0, 10)}.png`;
+          link.click();
+          URL.revokeObjectURL(url);
+        }
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          alert("Não foi possível gerar a imagem: " + e.message);
+        }
+      } finally {
+        btn.textContent = textoOriginal;
+        btn.disabled = false;
+      }
+    }
+
+    function descreverClima(code) {
+      if (code === 0) return "☀️ Céu limpo";
+      if (code >= 1 && code <= 3) return "⛅ Parcialmente nublado";
+      if (code === 45 || code === 48) return "🌫️ Neblina";
+      if (code >= 51 && code <= 57) return "🌦️ Garoa";
+      if (code >= 61 && code <= 67) return "🌧️ Chuva";
+      if (code >= 80 && code <= 82) return "🌧️ Pancadas de chuva";
+      if (code >= 95 && code <= 99) return "⛈️ Tempestade";
+      return "☁️ Nublado";
+    }
+
+    async function buscarClima(lat, lon) {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&hourly=precipitation_probability,precipitation&forecast_days=2&timezone=America%2FSao_Paulo`;
+        const resp = await fetch(url);
+        if (!resp.ok) return null;
+        const dados = await resp.json();
+
+        const temp = Math.round(dados.current.temperature_2m);
+        const desc = descreverClima(dados.current.weather_code);
+        const horaAtual = new Date().getHours();
+        const probs6h = dados.hourly.precipitation_probability.slice(horaAtual, horaAtual + 6);
+        const mms6h = dados.hourly.precipitation.slice(horaAtual, horaAtual + 6);
+        const mms24h = dados.hourly.precipitation.slice(horaAtual, horaAtual + 24);
+
+        const maxProb = probs6h.length ? Math.max(...probs6h) : 0;
+        const somaMm6h = mms6h.length ? mms6h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
+        const somaMm24h = mms24h.length ? mms24h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
+
+        return { temp, desc, maxProb, somaMm6h, somaMm24h };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function formatarNivelInfo(nivelStr, anteriorNivelStr) {
+      const nAtual = parseFloat(String(nivelStr).replace(",", "."));
+      if (isNaN(nAtual)) {
+        return { principalHtml: "N/D", textoLimpo: "N/D", variacaoTexto: "" };
+      }
+
+      const ehAltimetrica = nAtual >= 1000;
+      const metros = (nAtual / 100).toFixed(2).replace(".", ",");
+      const principalHtml = ehAltimetrica
+        ? `${metros} m <span class="alt-tag">(alt.)</span>`
+        : `${metros} m`;
+      const textoLimpo = ehAltimetrica ? `${metros} m (alt.)` : `${metros} m`;
+
+      let variacaoTexto = "";
+      const nAnt = parseFloat(String(anteriorNivelStr).replace(",", "."));
+      if (!isNaN(nAnt)) {
+        const diffCm = Math.round(nAtual - nAnt);
+        if (diffCm > 0) variacaoTexto = `+${diffCm} cm`;
+        else if (diffCm < 0) variacaoTexto = `${diffCm} cm`;
+        else variacaoTexto = "Estável (0 cm)";
+      }
+
+      return { principalHtml, textoLimpo, variacaoTexto };
+    }
+
+    function gerarSparklineSvg(serieHistorica) {
+      if (!serieHistorica || serieHistorica.length < 2) return "";
+
+      const valores = serieHistorica.map(item => item.vazaoNum);
+      const min = Math.min(...valores);
+      const max = Math.max(...valores);
+      const amplitude = max - min;
+
+      const largura = 220;
+      const altura = 24;
+      const pad = 3;
+
+      const pontos = valores.map((v, i) => {
+        const x = pad + (i / (valores.length - 1)) * (largura - pad * 2);
+        const y = amplitude === 0
+          ? altura / 2
+          : altura - pad - ((v - min) / amplitude) * (altura - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+
+      const primeiro = valores[0];
+      const ultimo = valores[valores.length - 1];
+      let corLinha = "#38bdf8";
+      if (ultimo > primeiro) corLinha = "#ef4444";
+      else if (ultimo < primeiro) corLinha = "#22c55e";
+
+      const ultimoPonto = pontos[pontos.length - 1].split(",");
+      const horaIni = serieHistorica[0].dataHora.slice(11, 16);
+      const horaFim = serieHistorica[serieHistorica.length - 1].dataHora.slice(11, 16);
+
+      return `
+        <div class="sparkline-box">
+          <span class="sparkline-label">Tendência (${horaIni} → ${horaFim})</span>
+          <svg class="sparkline-svg" viewBox="0 0 ${largura} ${altura}" preserveAspectRatio="none">
+            <polyline fill="none" stroke="${corLinha}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pontos.join(" ")}" />
+            <circle cx="${ultimoPonto[0]}" cy="${ultimoPonto[1]}" r="2.8" fill="${corLinha}" />
+          </svg>
+        </div>
+      `;
+    }
+
+    async function buscarEstacao(codigo) {
+      const cacheKey = `ultima_leitura_${codigo}`;
+
+      try {
+        const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}`);
+        if (!resp.ok) {
+          const erroTexto = await resp.text();
+          throw new Error(erroTexto || `Erro ${resp.status}`);
+        }
+        const xmlTexto = await resp.text();
+
+        const parser = new DOMParser();
+        const xml = parser.parseFromString(xmlTexto, "text/xml");
+        const registros = Array.from(xml.getElementsByTagName("DadosHidrometereologicos"));
+
+        if (!registros || registros.length === 0) {
+          throw new Error("Sem registros no XML");
+        }
+
+        const leiturasValidas = [];
+        for (const reg of registros) {
+          const dataStr = reg.getElementsByTagName("DataHora")[0]?.textContent?.trim();
+          const vazaoStr = reg.getElementsByTagName("Vazao")[0]?.textContent?.trim();
+          if (!dataStr || !vazaoStr) continue;
+
+          const ts = Date.parse(dataStr.replace(" ", "T"));
+          const vazaoNum = parseFloat(vazaoStr.replace(",", "."));
+          if (!isNaN(ts) && !isNaN(vazaoNum)) {
+            leiturasValidas.push({
+              ts,
+              dataHora: dataStr,
+              vazao: vazaoStr,
+              vazaoNum,
+              nivel: reg.getElementsByTagName("Nivel")[0]?.textContent?.trim() || "N/D",
+              chuva: reg.getElementsByTagName("Chuva")[0]?.textContent?.trim() || "N/D"
+            });
+          }
+        }
+
+        if (leiturasValidas.length === 0) {
+          throw new Error("Sem medições de vazão válidas");
+        }
+
+        leiturasValidas.sort((a, b) => b.ts - a.ts);
+
+        const unicas = [];
+        for (const item of leiturasValidas) {
+          if (unicas.length === 0 || unicas[unicas.length - 1].ts !== item.ts) {
+            unicas.push(item);
+          }
+        }
+
+        let somaChuvaHoje = 0;
+        let temSensorChuva = false;
+        for (const item of unicas) {
+          const chNum = parseFloat(String(item.chuva).replace(",", "."));
+          if (!isNaN(chNum)) {
+            somaChuvaHoje += chNum;
+            temSensorChuva = true;
+          }
+        }
+
+        const serieHistorica = unicas
+          .slice(0, 12)
+          .reverse()
+          .map(u => ({ dataHora: u.dataHora, vazaoNum: u.vazaoNum }));
+
+        const resultado = {
+          ...unicas[0],
+          anterior: unicas.length > 1 ? unicas[1] : null,
+          chuvaAcumuladaHoje: temSensorChuva ? somaChuvaHoje.toFixed(1) : null,
+          serieHistorica,
+          offlineCache: false
+        };
+
+        localStorage.setItem(cacheKey, JSON.stringify(resultado));
+        return resultado;
+
+      } catch (erro) {
+        const salvo = localStorage.getItem(cacheKey);
+        if (salvo) {
+          const dadosBackup = JSON.parse(salvo);
+          dadosBackup.offlineCache = true;
+          dadosBackup.motivoFalha = erro.message;
+          return dadosBackup;
+        }
+        throw erro;
+      }
+    }
+
+    async function atualizarTudo() {
+      const btn = document.getElementById("btnAtualizar");
+      const status = document.getElementById("statusGeral");
+      const lista = document.getElementById("listaEstacoes");
+      const banner = document.getElementById("bannerAlerta");
+
+      btn.disabled = true;
+      status.textContent = "Consultando telemetria da ANA, alertas INMET e previsão...";
+
+      const inmetInfo = await buscarAlertasInmet();
+      ultimoDestaqueInmetImagem = inmetInfo.destaqueInsta;
+
+      const patamaresSalvos = JSON.parse(localStorage.getItem("patamares_paraiba") || "{}");
+      let mensagensBanner = [];
+      let alertasMontante = [];
+      let linhasBoletim = [
+        `🌊 *BOLETIM RIO PARAÍBA DO SUL*`,
+        `🕒 ${new Date().toLocaleString("pt-BR")}\n`
+      ];
+
+      if (inmetInfo.linhasBoletim.length > 0) {
+        inmetInfo.linhasBoletim.forEach(linha => linhasBoletim.push(linha));
+        linhasBoletim.push("");
+      }
+
+      ultimosDadosImagem = [];
+      let htmlCards = "";
+
+      for (const est of ESTACOES) {
+        const clima = await buscarClima(est.lat, est.lon);
+        const inmetCidade = inmetInfo.alertaPorCidade[est.nome] || null;
+        let dado = null;
+        let erro = null;
+
+        try {
+          dado = await buscarEstacao(est.codigo);
+        } catch (e) {
+          erro = e;
+        }
+
+        const climaHtml = clima
+          ? `<div class="weather-bar">
+               <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
+               <span class="weather-rain">6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm</span>
+             </div>`
+          : `<div class="weather-bar"><span class="weather-main">Previsão do tempo indisponível</span></div>`;
+
+        const badgeInmetHtml = inmetCidade
+          ? `<span class="badge-inmet-card badge-inmet-${inmetCidade.nivel}" title="Alerta oficial INMET vigente até ${inmetCidade.fimFmt}">
+               ${inmetCidade.emoji} INMET: ${inmetCidade.titulo}
+             </span>`
+          : "";
+
+        if (dado) {
+          const patamarAtual = calcularPatamar(dado.vazaoNum);
+          const patamarAnterior = patamaresSalvos[est.codigo] || 0;
+          const emAlerta = patamarAtual >= VAZAO_BASE_ALERTA;
+
+          if (patamarAtual > patamarAnterior) {
+            dispararAlertaSistema(est.nome, dado.vazao, patamarAtual);
+          }
+
+          patamaresSalvos[est.codigo] = patamarAtual;
+
+          if (emAlerta) {
+            mensagensBanner.push(`${est.nome}: ${dado.vazao} m³/s (Patamar ${patamarAtual}+)`);
+          }
+
+          let setaHtml = `<span class="trend-flat" title="Estável">—</span>`;
+          let anteriorTexto = "Anterior: N/D";
+          let taxaHora = 0;
+
+          if (dado.anterior) {
+            anteriorTexto = `Anterior: ${dado.anterior.vazao} m³/s`;
+            const diffVazao = dado.vazaoNum - dado.anterior.vazaoNum;
+            const diffHoras = Math.max(1, (dado.ts - dado.anterior.ts) / 3600000);
+            taxaHora = diffVazao / diffHoras;
+
+            if (diffVazao > 0.05) {
+              setaHtml = `<span class="trend-up" title="Vazão subindo">▲ +${taxaHora.toFixed(1)} m³/s/h</span>`;
+            } else if (diffVazao < -0.05) {
+              setaHtml = `<span class="trend-down" title="Vazão diminuindo">▼ ${taxaHora.toFixed(1)} m³/s/h</span>`;
+            }
+          }
+
+          if (est.codigo !== "58318002" && (emAlerta || taxaHora >= 30)) {
+            alertasMontante.push(`${est.nome} (${dado.vazao} m³/s${taxaHora >= 30 ? `, +${taxaHora.toFixed(0)} m³/s/h` : ""})`);
+          }
+
+          const nivelInfo = formatarNivelInfo(dado.nivel, dado.anterior?.nivel);
+          const nivelSubHtml = nivelInfo.variacaoTexto
+            ? `<div class="prev-reading">${nivelInfo.variacaoTexto}</div>`
+            : "";
+
+          const temChuvaAna = dado.chuvaAcumuladaHoje !== null && dado.chuvaAcumuladaHoje !== undefined;
+          let chuvaLabel = "Chuva Hoje (ANA)";
+          let chuvaVal = temChuvaAna ? `${dado.chuvaAcumuladaHoje} mm` : "N/D";
+          let chuvaSub = "Acumulado no dia";
+
+          if (!temChuvaAna) {
+            chuvaLabel = "Chuva Prev. (24h)";
+            chuvaVal = clima ? `${clima.somaMm24h} mm` : "N/D";
+            chuvaSub = dado.offlineCache ? "Previsão (cache antigo)" : "Sem pluviômetro ANA";
+          }
+
+          const sparklineHtml = gerarSparklineSvg(dado.serieHistorica);
+
+          const avisoMontanteHtml = (est.codigo === "58318002" && alertasMontante.length > 0)
+            ? `<div class="upstream-alert">⚠️ Elevação detectada a montante: ${alertasMontante.join(" • ")} — reflexo esperado nas próximas horas.</div>`
+            : "";
+
+          const rodapeLeitura = dado.offlineCache
+            ? `<div class="timestamp offline">⚠️ Instabilidade ANA (${dado.motivoFalha}) — Última leitura salva: ${dado.dataHora}</div>`
+            : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
+
+          linhasBoletim.push(
+            `📍 *${est.nome}*: ${dado.vazao} m³/s | Nível: ${nivelInfo.textoLimpo} | ${chuvaLabel}: ${chuvaVal} (${dado.dataHora.slice(11, 16)})`
+          );
+
+          ultimosDadosImagem.push({
+            nome: est.nome,
+            codigo: est.codigo,
+            patamarAtual,
+            emAlerta,
+            inmetCidade,
+            avisoMontante: (est.codigo === "58318002" && alertasMontante.length > 0)
+              ? `⚠️ Elevação a montante: ${alertasMontante.join(" • ")}`
+              : "",
+            climaEsq: clima ? `${clima.desc} • ${clima.temp}°C` : "Previsão indisponível",
+            climaDir: clima ? `6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm` : "",
+            vazao: dado.vazao,
+            taxaHora,
+            temAnterior: Boolean(dado.anterior),
+            anteriorTexto,
+            nivelTexto: nivelInfo.textoLimpo,
+            nivelVar: nivelInfo.variacaoTexto,
+            chuvaLabel,
+            chuvaVal,
+            chuvaSub,
+            serieHistorica: dado.serieHistorica || [],
+            offlineCache: Boolean(dado.offlineCache),
+            dataHora: dado.dataHora
+          });
+
+          htmlCards += `
+            <div class="card ${emAlerta ? 'danger' : ''}">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <span>${est.nome}</span>
+                  ${emAlerta ? `<span class="badge-danger">PATAMAR ${patamarAtual}+ m³/s</span>` : ''}
+                  ${badgeInmetHtml}
+                </div>
+                <span class="code">Estação ${est.codigo}</span>
+              </div>
+              ${avisoMontanteHtml}
+              ${climaHtml}
+              <div class="metrics">
+                <div>
+                  <div class="metric-label">Vazão Atual</div>
+                  <div class="metric-val ${emAlerta ? 'critical' : ''}">
+                    ${dado.vazao} m³/s ${setaHtml}
+                  </div>
+                  <div class="prev-reading">${anteriorTexto}</div>
+                </div>
+                <div>
+                  <div class="metric-label">Nível (Cota)</div>
+                  <div class="metric-val">${nivelInfo.principalHtml}</div>
+                  ${nivelSubHtml}
+                </div>
+                <div>
+                  <div class="metric-label">${chuvaLabel}</div>
+                  <div class="metric-val">${chuvaVal}</div>
+                  <div class="prev-reading">${chuvaSub}</div>
+                </div>
+              </div>
+              ${sparklineHtml}
+              ${rodapeLeitura}
+            </div>
+          `;
+        } else {
+          linhasBoletim.push(`📍 *${est.nome}*: Sem dados ANA no momento`);
+          htmlCards += `
+            <div class="card warn">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <span>${est.nome}</span>
+                  ${badgeInmetHtml}
+                </div>
+                <span class="code">Estação ${est.codigo}</span>
+              </div>
+              ${climaHtml}
+              <div style="font-size: 0.85rem; color: #fca5a5;">
+                Falha na consulta ANA (${erro.message}). Tente atualizar novamente em instantes.
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      ultimoResumoBoletim = linhasBoletim.join("\n");
+      localStorage.setItem("patamares_paraiba", JSON.stringify(patamaresSalvos));
+
+      if (mensagensBanner.length > 0) {
+        banner.innerHTML = `⚠️ <strong>Atenção — Vazão elevada:</strong><br>` + mensagensBanner.join(" • ");
+        banner.classList.add("active");
+      } else {
+        banner.classList.remove("active");
+      }
+
+      lista.innerHTML = htmlCards;
+      status.textContent = `Última verificação: ${new Date().toLocaleTimeString("pt-BR")}`;
+      btn.disabled = false;
+    }
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js");
+    }
+
+    atualizarTudo();
+
+    function agendarProximaAtualizacao() {
+      const agora = new Date();
+      const alvo = new Date(agora);
+      alvo.setMinutes(41, 5, 0);
+
+      if (agora >= alvo) {
+        alvo.setHours(alvo.getHours() + 1);
+      }
+
+      const msRestantes = alvo.getTime() - agora.getTime();
+      setTimeout(() => {
+        atualizarTudo();
+        agendarProximaAtualizacao();
+      }, msRestantes);
+    }
+
+    agendarProximaAtualizacao();
+  </script>
+</body>
+</html>
