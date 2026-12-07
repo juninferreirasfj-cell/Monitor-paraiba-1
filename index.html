@@ -68,6 +68,30 @@
       font-size: 0.9rem;
     }
     .alert-banner.active { display: block; }
+    .inmet-banner {
+      display: none;
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-size: 0.88rem;
+      line-height: 1.45;
+    }
+    .inmet-banner.active { display: block; }
+    .inmet-amarelo {
+      background: rgba(234, 179, 8, 0.16);
+      border: 1px solid #eab308;
+      color: #fef08a;
+    }
+    .inmet-laranja {
+      background: rgba(249, 115, 22, 0.2);
+      border: 1px solid #f97316;
+      color: #fed7aa;
+    }
+    .inmet-vermelho {
+      background: rgba(239, 68, 68, 0.25);
+      border: 1px solid #ef4444;
+      color: #fecaca;
+    }
     .grid { display: grid; gap: 14px; }
     .card {
       background: var(--card);
@@ -203,6 +227,7 @@
 
     <div class="status" id="statusGeral">Iniciando consulta...</div>
     <div class="alert-banner" id="bannerAlerta"></div>
+    <div class="inmet-banner" id="bannerInmet"></div>
     <div class="grid" id="listaEstacoes"></div>
   </div>
 
@@ -213,6 +238,13 @@
       { codigo: "58305000", nome: "Volta Redonda", lat: -22.5231, lon: -44.1042 },
       { codigo: "58318002", nome: "Barra do Piraí", lat: -22.4700, lon: -43.8256 }
     ];
+
+    const IBGE_PARA_CIDADE = {
+      "3304201": "Resende",
+      "3300407": "Barra Mansa",
+      "3306305": "Volta Redonda",
+      "3300308": "Barra do Piraí"
+    };
 
     const VAZAO_BASE_ALERTA = 700;
     const DEGRAU_ALERTA = 100;
@@ -256,7 +288,7 @@
       if (perm === "granted") {
         document.getElementById("btnNotif").textContent = "🔔 Alertas Ativos";
         new Notification("Monitor Paraíba do Sul", {
-          body: "Alertas ativados para vazões a partir de 700 m³/s (a cada +100 m³/s)."
+          body: "Alertas ativados para vazões ≥ 700 m³/s e avisos meteorológicos graves (INMET)."
         });
       }
     }
@@ -267,6 +299,70 @@
       const mensagem = `Vazão atingiu ${vazao} m³/s (Patamar de ${patamar} m³/s ultrapassado).`;
       if ("Notification" in window && Notification.permission === "granted") {
         new Notification(titulo, { body: mensagem });
+      }
+    }
+
+    async function buscarAlertasInmet() {
+      const bannerInmet = document.getElementById("bannerInmet");
+      try {
+        const resp = await fetch("https://radarmeteorologico.com.br/api/v1/alertas?uf=RJ");
+        if (!resp.ok) throw new Error("Falha ao consultar alertas INMET");
+        const dados = await resp.json();
+        const lista = Array.isArray(dados) ? dados : (dados.alertas || []);
+
+        const relevantes = [];
+        const idsAtuais = [];
+        let nivelMax = 0; // 1 = amarelo, 2 = laranja, 3 = vermelho
+
+        for (const alerta of lista) {
+          const municipios = alerta.municipios || alerta.geocodes || [];
+          const cidadesAfetadas = municipios
+            .map(m => IBGE_PARA_CIDADE[String(m.codigo_ibge || m)])
+            .filter(Boolean);
+
+          if (cidadesAfetadas.length > 0) {
+            const sev = (alerta.severidade || alerta.nivel || "").toLowerCase();
+            if (sev.includes("grande perigo") || sev.includes("vermelho")) nivelMax = Math.max(nivelMax, 3);
+            else if (sev.includes("perigo") || sev.includes("laranja")) nivelMax = Math.max(nivelMax, 2);
+            else nivelMax = Math.max(nivelMax, 1);
+
+            const titulo = alerta.evento || alerta.descricao || "Aviso Meteorológico";
+            const fim = alerta.fim ? ` (até ${alerta.fim})` : "";
+            const textoLimpo = `${titulo}: ${cidadesAfetadas.join(", ")}${fim}`;
+            relevantes.push(`<strong>${titulo}:</strong> ${cidadesAfetadas.join(", ")}${fim}`);
+            idsAtuais.push(alerta.id || textoLimpo);
+          }
+        }
+
+        if (relevantes.length > 0) {
+          bannerInmet.className = "inmet-banner active " + (
+            nivelMax === 3 ? "inmet-vermelho" : (nivelMax === 2 ? "inmet-laranja" : "inmet-amarelo")
+          );
+          bannerInmet.innerHTML = `🌩️ <strong>Alerta Oficial INMET na Região:</strong><br>` + relevantes.join("<br>");
+
+          // Dispara notificação apenas se for alerta Laranja/Vermelho novo ainda não notificado
+          const alertasNotificados = JSON.parse(localStorage.getItem("inmet_notificados") || "[]");
+          const novoGrave = nivelMax >= 2 && idsAtuais.some(id => !alertasNotificados.includes(id));
+          if (novoGrave) {
+            tocarSomAlerta();
+            if ("Notification" in window && Notification.permission === "granted") {
+              new Notification("🌩️ Alerta Meteorológico INMET", {
+                body: relevantes.map(r => r.replace(/<[^>]+>/g, "")).join(" | ")
+              });
+            }
+          }
+          localStorage.setItem("inmet_notificados", JSON.stringify(idsAtuais));
+
+          return relevantes.map(r => r.replace(/<[^>]+>/g, ""));
+        } else {
+          bannerInmet.className = "inmet-banner";
+          bannerInmet.innerHTML = "";
+          localStorage.removeItem("inmet_notificados");
+          return [];
+        }
+      } catch (e) {
+        bannerInmet.className = "inmet-banner";
+        return [];
       }
     }
 
@@ -764,7 +860,9 @@
       const banner = document.getElementById("bannerAlerta");
 
       btn.disabled = true;
-      status.textContent = "Consultando telemetria da ANA e previsão do tempo...";
+      status.textContent = "Consultando telemetria da ANA, alertas INMET e previsão...";
+
+      const avisosInmet = await buscarAlertasInmet();
 
       const patamaresSalvos = JSON.parse(localStorage.getItem("patamares_paraiba") || "{}");
       let mensagensBanner = [];
@@ -773,6 +871,11 @@
         `🌊 *BOLETIM RIO PARAÍBA DO SUL*`,
         `🕒 ${new Date().toLocaleString("pt-BR")}\n`
       ];
+
+      if (avisosInmet.length > 0) {
+        avisosInmet.forEach(a => linhasBoletim.push(`🌩️ ${a}`));
+        linhasBoletim.push("");
+      }
 
       ultimosDadosImagem = [];
       let htmlCards = "";
