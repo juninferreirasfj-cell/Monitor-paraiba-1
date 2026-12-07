@@ -310,118 +310,234 @@
       try {
         const canvas = document.createElement("canvas");
         canvas.width = 1080;
-        canvas.height = 1350;
+        canvas.height = 1920;
         const ctx = canvas.getContext("2d");
 
-        const grad = ctx.createLinearGradient(0, 0, 0, 1350);
+        // Fundo escuro gradiente
+        const grad = ctx.createLinearGradient(0, 0, 0, 1920);
         grad.addColorStop(0, "#0f172a");
         grad.addColorStop(1, "#090d16");
         ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 1080, 1350);
+        ctx.fillRect(0, 0, 1080, 1920);
 
+        // Cabeçalho
         ctx.fillStyle = "#38bdf8";
         ctx.font = "700 26px system-ui, -apple-system, sans-serif";
-        ctx.fillText("MONITORAMENTO HIDROLÓGICO", 60, 82);
+        ctx.fillText("MONITORAMENTO HIDROLÓGICO", 56, 78);
 
         ctx.fillStyle = "#f8fafc";
         ctx.font = "800 54px system-ui, -apple-system, sans-serif";
-        ctx.fillText("Rio Paraíba do Sul", 60, 142);
+        ctx.fillText("Rio Paraíba do Sul", 56, 136);
 
         ctx.fillStyle = "#94a3b8";
-        ctx.font = "500 26px system-ui, -apple-system, sans-serif";
+        ctx.font = "500 25px system-ui, -apple-system, sans-serif";
         const agoraStr = new Date().toLocaleString("pt-BR", {
           day: "2-digit", month: "2-digit", year: "numeric",
           hour: "2-digit", minute: "2-digit"
         });
-        ctx.fillText(`Trecho: Resende → Barra do Piraí  •  Atualizado em ${agoraStr}`, 60, 186);
+        ctx.fillText(`Trecho: Resende → Barra do Piraí  •  Gerado em ${agoraStr}`, 56, 178);
 
-        let yAtual = 230;
-        const cardH = 242;
+        let yAtual = 216;
+        const cardH = 386;
         const gap = 22;
 
         for (const item of ultimosDadosImagem) {
+          // Fundo do cartão
           ctx.fillStyle = item.emAlerta ? "#2b1620" : "#1e293b";
-          desenharRetanguloArredondado(ctx, 60, yAtual, 960, cardH, 20);
+          desenharRetanguloArredondado(ctx, 56, yAtual, 968, cardH, 20);
           ctx.fill();
 
+          // Borda lateral de status
           ctx.fillStyle = item.emAlerta ? "#ef4444" : "#22c55e";
-          desenharRetanguloArredondado(ctx, 60, yAtual, 12, cardH, 6);
+          desenharRetanguloArredondado(ctx, 56, yAtual, 12, cardH, 6);
           ctx.fill();
 
+          // Linha 1: Nome da Cidade + Badge de Alerta + Código da Estação
           ctx.fillStyle = "#f8fafc";
           ctx.font = "800 34px system-ui, -apple-system, sans-serif";
-          ctx.fillText(item.nome, 96, yAtual + 52);
+          ctx.fillText(item.nome, 92, yAtual + 46);
 
-          if (item.climaTexto) {
+          if (item.emAlerta) {
+            const larguraNome = ctx.measureText(item.nome).width;
+            ctx.fillStyle = "#ef4444";
+            desenharRetanguloArredondado(ctx, 92 + larguraNome + 16, yAtual + 20, 235, 32, 16);
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "700 18px system-ui, -apple-system, sans-serif";
+            ctx.fillText(`PATAMAR ${item.patamarAtual}+ m³/s`, 92 + larguraNome + 30, yAtual + 42);
+          }
+
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "500 22px system-ui, -apple-system, sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(`Estação ${item.codigo}`, 996, yAtual + 44);
+          ctx.textAlign = "left";
+
+          // Linha 2: Barra de Previsão do Tempo
+          const yBarraClima = yAtual + 66;
+          ctx.fillStyle = "rgba(56, 189, 248, 0.09)";
+          desenharRetanguloArredondado(ctx, 90, yBarraClima, 908, 46, 10);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = "#e2e8f0";
+          ctx.font = "600 21px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.climaEsq, 108, yBarraClima + 30);
+
+          if (item.climaDir) {
             ctx.fillStyle = "#38bdf8";
-            ctx.font = "600 23px system-ui, -apple-system, sans-serif";
+            ctx.font = "600 20px system-ui, -apple-system, sans-serif";
             ctx.textAlign = "right";
-            ctx.fillText(item.climaTexto, 990, yAtual + 50);
+            ctx.fillText(item.climaDir, 980, yBarraClima + 30);
             ctx.textAlign = "left";
           }
 
+          // Linha 3: Caixa das 3 Métricas Completas
+          const yMetricas = yAtual + 126;
           ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
-          desenharRetanguloArredondado(ctx, 92, yAtual + 74, 898, 118, 14);
+          desenharRetanguloArredondado(ctx, 90, yMetricas, 908, 142, 14);
           ctx.fill();
 
+          // Coluna 1: Vazão Atual + Taxa + Leitura Anterior
           ctx.fillStyle = "#94a3b8";
-          ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-          ctx.fillText("VAZÃO ATUAL", 118, yAtual + 106);
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText("Vazão Atual", 114, yMetricas + 30);
 
           ctx.fillStyle = item.emAlerta ? "#f87171" : "#f8fafc";
-          ctx.font = "800 34px system-ui, -apple-system, sans-serif";
-          ctx.fillText(`${item.vazao} m³/s`, 118, yAtual + 148);
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(`${item.vazao} m³/s`, 114, yMetricas + 70);
 
           if (item.temAnterior) {
             if (item.taxaHora > 0.05) {
               ctx.fillStyle = "#ef4444";
               ctx.font = "700 20px system-ui, -apple-system, sans-serif";
-              ctx.fillText(`▲ +${item.taxaHora.toFixed(1)} m³/s/h`, 118, yAtual + 178);
+              ctx.fillText(`▲ +${item.taxaHora.toFixed(1)} m³/s/h`, 114, yMetricas + 98);
             } else if (item.taxaHora < -0.05) {
               ctx.fillStyle = "#22c55e";
               ctx.font = "700 20px system-ui, -apple-system, sans-serif";
-              ctx.fillText(`▼ ${item.taxaHora.toFixed(1)} m³/s/h`, 118, yAtual + 178);
+              ctx.fillText(`▼ ${item.taxaHora.toFixed(1)} m³/s/h`, 114, yMetricas + 98);
             } else {
               ctx.fillStyle = "#94a3b8";
               ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-              ctx.fillText("— Estável", 118, yAtual + 178);
+              ctx.fillText("— Estável", 114, yMetricas + 98);
             }
           }
 
           ctx.fillStyle = "#94a3b8";
-          ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-          ctx.fillText("NÍVEL (COTA)", 455, yAtual + 106);
+          ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.anteriorTexto, 114, yMetricas + 125);
+
+          // Coluna 2: Nível (Cota) + Variação cm
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText("Nível (Cota)", 450, yMetricas + 30);
 
           ctx.fillStyle = "#f8fafc";
-          ctx.font = "800 34px system-ui, -apple-system, sans-serif";
-          ctx.fillText(item.nivelTexto, 455, yAtual + 148);
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.nivelTexto, 450, yMetricas + 70);
 
           if (item.nivelVar) {
             ctx.fillStyle = "#94a3b8";
-            ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-            ctx.fillText(item.nivelVar, 455, yAtual + 178);
+            ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText(item.nivelVar, 450, yMetricas + 102);
           }
 
+          // Coluna 3: Chuva + Subtítulo
           ctx.fillStyle = "#94a3b8";
-          ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-          ctx.fillText(item.chuvaLabel.toUpperCase(), 755, yAtual + 106);
+          ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaLabel, 750, yMetricas + 30);
 
           ctx.fillStyle = "#f8fafc";
-          ctx.font = "800 34px system-ui, -apple-system, sans-serif";
-          ctx.fillText(item.chuvaVal, 755, yAtual + 148);
+          ctx.font = "800 32px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaVal, 750, yMetricas + 70);
 
-          ctx.fillStyle = "#64748b";
-          ctx.font = "500 20px system-ui, -apple-system, sans-serif";
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+          ctx.fillText(item.chuvaSub, 750, yMetricas + 102);
+
+          // Linha 4: Mini Gráfico de Tendência (Sparkline)
+          const ySpark = yAtual + 282;
+          ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
+          desenharRetanguloArredondado(ctx, 90, ySpark, 908, 52, 10);
+          ctx.fill();
+
+          if (item.serieHistorica && item.serieHistorica.length >= 2) {
+            const horaIni = item.serieHistorica[0].dataHora.slice(11, 16);
+            const horaFim = item.serieHistorica[item.serieHistorica.length - 1].dataHora.slice(11, 16);
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText(`Tendência (${horaIni} → ${horaFim})`, 112, ySpark + 33);
+
+            const valores = item.serieHistorica.map(v => v.vazaoNum);
+            const minV = Math.min(...valores);
+            const maxV = Math.max(...valores);
+            const amp = maxV - minV;
+
+            const xIni = 580;
+            const largGraf = 390;
+            const yTopo = ySpark + 12;
+            const altGraf = 28;
+
+            const corLinha = valores[valores.length - 1] > valores[0]
+              ? "#ef4444"
+              : (valores[valores.length - 1] < valores[0] ? "#22c55e" : "#38bdf8");
+
+            ctx.beginPath();
+            ctx.strokeStyle = corLinha;
+            ctx.lineWidth = 3.5;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+
+            let ultX = xIni;
+            let ultY = yTopo + altGraf / 2;
+
+            valores.forEach((v, idx) => {
+              const px = xIni + (idx / (valores.length - 1)) * largGraf;
+              const py = amp === 0
+                ? yTopo + altGraf / 2
+                : yTopo + altGraf - ((v - minV) / amp) * altGraf;
+              if (idx === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+              ultX = px;
+              ultY = py;
+            });
+            ctx.stroke();
+
+            ctx.fillStyle = corLinha;
+            ctx.beginPath();
+            ctx.arc(ultX, ultY, 5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "#64748b";
+            ctx.font = "500 19px system-ui, -apple-system, sans-serif";
+            ctx.fillText("Tendência do dia em coleta", 112, ySpark + 33);
+          }
+
+          // Linha 5: Rodapé do cartão (Leitura ANA ou aviso de montante)
+          if (item.avisoMontante) {
+            ctx.fillStyle = "#fde68a";
+            ctx.font = "600 18px system-ui, -apple-system, sans-serif";
+            ctx.fillText(item.avisoMontante, 92, yAtual + 364);
+          }
+
+          ctx.fillStyle = item.offlineCache ? "#fbbf24" : "#94a3b8";
+          ctx.font = "500 19px system-ui, -apple-system, sans-serif";
           ctx.textAlign = "right";
-          ctx.fillText(`Leitura ANA (${item.codigo}): ${item.dataHora}`, 990, yAtual + 222);
+          const txtRodape = item.offlineCache
+            ? `⚠️ Leitura salva: ${item.dataHora}`
+            : `Leitura ANA: ${item.dataHora}`;
+          ctx.fillText(txtRodape, 996, yAtual + 364);
           ctx.textAlign = "left";
 
           yAtual += cardH + gap;
         }
 
+        // Rodapé geral
         ctx.fillStyle = "#64748b";
         ctx.font = "500 22px system-ui, -apple-system, sans-serif";
-        ctx.fillText("Fonte: Telemetria ANA / Open-Meteo  •  Alerta preventivo ≥ 700 m³/s", 60, 1308);
+        ctx.fillText("Fonte: Telemetria ANA / Open-Meteo  •  Alerta preventivo ≥ 700 m³/s", 56, 1882);
 
         const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
         const arquivo = new File([blob], "boletim-paraiba-do-sul.png", { type: "image/png" });
@@ -748,17 +864,25 @@
           ultimosDadosImagem.push({
             nome: est.nome,
             codigo: est.codigo,
+            patamarAtual,
+            emAlerta,
+            avisoMontante: (est.codigo === "58318002" && alertasMontante.length > 0)
+              ? `⚠️ Elevação a montante: ${alertasMontante.join(" • ")}`
+              : "",
+            climaEsq: clima ? `${clima.desc} • ${clima.temp}°C` : "Previsão indisponível",
+            climaDir: clima ? `6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm` : "",
             vazao: dado.vazao,
-            vazaoNum: dado.vazaoNum,
             taxaHora,
             temAnterior: Boolean(dado.anterior),
+            anteriorTexto,
             nivelTexto: nivelInfo.textoLimpo,
             nivelVar: nivelInfo.variacaoTexto,
             chuvaLabel,
             chuvaVal,
-            climaTexto: clima ? `${clima.desc} • ${clima.temp}°C` : "",
-            dataHora: dado.dataHora,
-            emAlerta
+            chuvaSub,
+            serieHistorica: dado.serieHistorica || [],
+            offlineCache: Boolean(dado.offlineCache),
+            dataHora: dado.dataHora
           });
 
           htmlCards += `
