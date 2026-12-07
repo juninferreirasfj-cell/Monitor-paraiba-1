@@ -10,7 +10,6 @@ function formatarDataBR(offsetDias = 0) {
   return `${d}/${m}/${a}`;
 }
 
-// Verifica se o XML já contém a medição da hora atual de Brasília (ex: "2026-12-07 10:")
 function dadoEstaAtualizado(xml) {
   const agoraBR = obterAgoraBrasilia(0);
   const ano = agoraBR.getUTCFullYear();
@@ -22,7 +21,6 @@ function dadoEstaAtualizado(xml) {
   return xml.includes(padraoHoraAtual);
 }
 
-// Calcula quantos segundos faltam até o próximo minuto :40 no horário de Brasília
 function segundosAteProximaJanelaANA() {
   const agoraBR = obterAgoraBrasilia(0);
   const minAtual = agoraBR.getUTCMinutes();
@@ -36,8 +34,7 @@ function segundosAteProximaJanelaANA() {
   return Math.max(60, minutosRestantes * 60 - segAtual);
 }
 
-async function consultarAnaPeriodo(codigo, dataInicio, dataFim, timeoutMs = 15000) {
-  const url = `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?codEstacao=${codigo}&dataInicio=${dataInicio}&dataFim=${dataFim}`;
+async function fetchComTimeout(url, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -45,8 +42,9 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim, timeoutMs = 1500
     const resp = await fetch(url, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-        "Accept": "application/xml, text/xml, */*"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/xml, text/xml, */*",
+        "Connection": "close"
       }
     });
     clearTimeout(timer);
@@ -58,6 +56,25 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim, timeoutMs = 1500
   }
 }
 
+async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
+  const params = `codEstacao=${codigo}&dataInicio=${dataInicio}&dataFim=${dataFim}`;
+  const urls = [
+    `https://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`,
+    `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`
+  ];
+
+  let ultimoErro;
+  for (const url of urls) {
+    try {
+      // Timeout curto (9s) por tentativa para não estourar o limite da Netlify Function
+      return await fetchComTimeout(url, 9000);
+    } catch (err) {
+      ultimoErro = err;
+    }
+  }
+  throw ultimoErro;
+}
+
 export async function handler(event) {
   const { codigo } = event.queryStringParameters || {};
   if (!codigo) {
@@ -67,12 +84,11 @@ export async function handler(event) {
   const hoje = formatarDataBR(0);
 
   try {
-    let xml = await consultarAnaPeriodo(codigo, hoje, hoje, 15000);
+    let xml = await consultarAnaPeriodo(codigo, hoje, hoje);
 
-    // Fallback para ontem+hoje na virada da madrugada
     if (!xml || !xml.includes("DadosHidrometereologicos")) {
       const ontem = formatarDataBR(-1);
-      xml = await consultarAnaPeriodo(codigo, ontem, hoje, 15000);
+      xml = await consultarAnaPeriodo(codigo, ontem, hoje);
     }
 
     if (!xml || !xml.includes("DadosHidrometereologicos")) {
@@ -86,8 +102,6 @@ export async function handler(event) {
       };
     }
 
-    // Se a ANA já liberou o dado desta hora, trava o cache até o próximo :40.
-    // Se a ANA ainda estiver atrasada, segura por 5 min (300s) para tentar de novo logo.
     const atualizado = dadoEstaAtualizado(xml);
     const ttlSegundos = atualizado ? segundosAteProximaJanelaANA() : 300;
 
@@ -102,7 +116,7 @@ export async function handler(event) {
       body: xml
     };
   } catch (err) {
-    const msg = err.name === "AbortError" ? "Timeout ANA (>15s)" : err.message;
+    const msg = err.name === "AbortError" ? "Timeout ANA (>9s x2)" : err.message;
     return {
       statusCode: 502,
       headers: {
