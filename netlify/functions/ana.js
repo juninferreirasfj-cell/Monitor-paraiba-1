@@ -89,7 +89,7 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
   }
 }
 
-export async function handler(event) {
+exports.handler = async function (event) {
   const { codigo } = event.queryStringParameters || {};
   if (!codigo) {
     return { statusCode: 400, body: "Código da estação ausente" };
@@ -103,4 +103,22 @@ export async function handler(event) {
     const ttlSegundos = segundosAteProximaJanelaANA();
 
     return {
-      statusCode: 2
+      statusCode: 200,
+      headers: {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": `public, max-age=60, s-maxage=${ttlSegundos}`,
+        "Netlify-CDN-Cache-Control": `public, s-maxage=${ttlSegundos}, stale-while-revalidate=300`
+      },
+      body: xml
+    };
+  } catch (erro) {
+    return {
+      statusCode: 502,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      },
+      body: erro.message || "Falha ao consultar a ANA"
+    };
+  }
+};
