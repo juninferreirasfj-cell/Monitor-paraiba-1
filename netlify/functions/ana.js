@@ -24,9 +24,18 @@ function segundosAteProximaJanelaANA() {
   return Math.max(120, minutosRestantes * 60 - segAtual + 15);
 }
 
-async function fetchComTimeout(url, timeoutMs) {
+async function fetchComTimeout(url, timeoutMs, externalSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      throw new DOMException("Aborted", "AbortError");
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   try {
     const resp = await fetch(url, {
@@ -37,12 +46,22 @@ async function fetchComTimeout(url, timeoutMs) {
         "Connection": "close"
       }
     });
-    clearTimeout(timer);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return await resp.text();
-  } catch (err) {
+
+    const xml = await resp.text();
+    const temRegistros = xml && xml.includes("DadosHidrometereologicos");
+    const temVazaoValida = temRegistros && /<Vazao>\s*[^<\s]+/i.test(xml);
+
+    if (!temVazaoValida) {
+      throw new Error("ANA retornou resposta sem medições válidas de vazão");
+    }
+
+    return xml;
+  } finally {
     clearTimeout(timer);
-    throw err;
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
@@ -53,16 +72,21 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
     `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`
   ];
 
-  let ultimoErro;
-  for (const url of urls) {
-    try {
-      // 4,2s por tentativa (máx. 8,4s no total) para nunca estourar o teto de 10s da Netlify
-      return await fetchComTimeout(url, 4200);
-    } catch (err) {
-      ultimoErro = err;
-    }
+  const raceController = new AbortController();
+
+  try {
+    // Dispara HTTPS e HTTP em paralelo: o primeiro que devolver XML válido vence e cancela o outro
+    const xml = await Promise.any(
+      urls.map((url) => fetchComTimeout(url, 7500, raceController.signal))
+    );
+    raceController.abort();
+    return xml;
+  } catch (err) {
+    raceController.abort();
+    const erros = err.errors || [];
+    const houveTimeout = erros.some((e) => e.name === "AbortError");
+    throw new Error(houveTimeout ? "Timeout ANA (>7.5s)" : (erros[0]?.message || "Falha na ANA"));
   }
-  throw ultimoErro;
 }
 
 export async function handler(event) {
@@ -75,49 +99,8 @@ export async function handler(event) {
   const hoje = formatarDataBR(0);
 
   try {
-    // Busca ontem -> hoje direto em 1 única chamada (mais rápido e já traz leitura anterior de madrugada)
     const xml = await consultarAnaPeriodo(codigo, ontem, hoje);
-
-    const temRegistros = xml && xml.includes("DadosHidrometereologicos");
-    const temVazaoValida = temRegistros && /<Vazao>\s*[^<\s]+/i.test(xml);
-
-    if (!temVazaoValida) {
-      return {
-        statusCode: 502,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-          "Cache-Control": "no-store",
-          "Netlify-CDN-Cache-Control": "no-store"
-        },
-        body: "ANA retornou resposta sem medições válidas de vazão"
-      };
-    }
-
-    // Mantém o resultado na CDN da Netlify durante todo o ciclo :40 vigente
-    // Resultado: 100 usuários no mesmo ciclo geram apenas 4 invocações no total (1 por estação)
     const ttlSegundos = segundosAteProximaJanelaANA();
 
     return {
-      statusCode: 200,
-      headers: {
-        "Content-Type": "application/xml; charset=utf-8",
-        "Access-Control-Allow-Origin": "*",
-        "Netlify-Vary": "query=codigo|ciclo",
-        "Netlify-CDN-Cache-Control": `public, s-maxage=${ttlSegundos}, durable`,
-        "Cache-Control": "public, max-age=60"
-      },
-      body: xml
-    };
-  } catch (err) {
-    const msg = err.name === "AbortError" ? "Timeout ANA (>8.4s)" : err.message;
-    return {
-      statusCode: 502,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "no-store",
-        "Netlify-CDN-Cache-Control": "no-store"
-      },
-      body: msg
-    };
-  }
-}
+      statusCode: 2
