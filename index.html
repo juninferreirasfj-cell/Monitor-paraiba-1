@@ -55,7 +55,7 @@
       color: var(--text);
     }
     button:disabled { opacity: 0.6; cursor: wait; }
-    .status { font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; }
+    .status { font-size: 0.85rem; color: var(--muted); margin-bottom: 12px; line-height: 1.4; }
     .alert-banner {
       display: none;
       background: rgba(239, 68, 68, 0.2);
@@ -282,11 +282,11 @@
         <button class="secondary" id="btnImagem" onclick="gerarImagemInstagram()">📸 Card Instagram</button>
         <button class="secondary" id="btnBoletim" onclick="copiarBoletim()">📋 Copiar Boletim</button>
         <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
-        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
+        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Clima / Alertas</button>
       </div>
     </header>
 
-    <div class="status" id="statusGeral">Iniciando consulta...</div>
+    <div class="status" id="statusGeral">Carregando dados salvos...</div>
     <div class="alert-banner" id="bannerAlerta"></div>
     <div class="inmet-banner" id="bannerInmet"></div>
     <div class="grid" id="listaEstacoes"></div>
@@ -313,6 +313,53 @@
     let ultimosDadosImagem = [];
     let ultimoDestaqueInmetImagem = null;
 
+    // Helpers blindados contra bloqueio de storage (iframe/preview) ou JSON corrompido
+    function lerStorageSeguro(chave, padrao = null) {
+      try {
+        const raw = localStorage.getItem(chave);
+        if (raw === null) return padrao;
+        return JSON.parse(raw);
+      } catch (e) {
+        try { localStorage.removeItem(chave); } catch (_) {}
+        return padrao;
+      }
+    }
+
+    function salvarStorageSeguro(chave, valor) {
+      try {
+        localStorage.setItem(chave, JSON.stringify(valor));
+      } catch (e) {}
+    }
+
+    function removerStorageSeguro(chave) {
+      try {
+        localStorage.removeItem(chave);
+      } catch (e) {}
+    }
+
+    // Calcula o ciclo :40 vigente (ex.: 09:59 -> ciclo 09:40; 09:35 -> ciclo 08:40)
+    function obterInfoCiclo40(agora = new Date()) {
+      const base = new Date(agora);
+      if (base.getMinutes() < 40) {
+        base.setHours(base.getHours() - 1);
+      }
+      base.setMinutes(40, 0, 0);
+
+      const pad = (n) => String(n).padStart(2, "0");
+      const id = `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}T${pad(base.getHours())}:40`;
+      const label = `${pad(base.getHours())}:40`;
+
+      const proximo = new Date(base);
+      proximo.setHours(proximo.getHours() + 1);
+      const proximoLabel = `${pad(proximo.getHours())}:40`;
+
+      return { id, label, proximoLabel };
+    }
+
+    function esperar(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
     function calcularPatamar(vazaoNum) {
       if (isNaN(vazaoNum) || vazaoNum < VAZAO_BASE_ALERTA) return 0;
       return Math.floor(vazaoNum / DEGRAU_ALERTA) * DEGRAU_ALERTA;
@@ -335,9 +382,7 @@
         };
         tocarBipe(0, 880);
         tocarBipe(0.4, 1100);
-      } catch (e) {
-        console.log("Áudio bloqueado.");
-      }
+      } catch (e) {}
     }
 
     async function ativarNotificacoes() {
@@ -405,9 +450,48 @@
       return { nivel: 1, nome: "Perigo Potencial", emoji: "🟡", pillClass: "pill-n1" };
     }
 
-    async function buscarAlertasInmet() {
+    function aplicarBannerInmet(inmetInfo) {
       const bannerInmet = document.getElementById("bannerInmet");
-      const alertaPorCidade = {}; // { "Barra do Piraí": { nivel, titulo, emoji, fimFmt } }
+      if (!inmetInfo || !inmetInfo.relevantes || inmetInfo.relevantes.length === 0) {
+        bannerInmet.className = "inmet-banner";
+        bannerInmet.innerHTML = "";
+        return;
+      }
+
+      const vigentes = inmetInfo.relevantes.filter(r => !r.futuro);
+      const baseCor = vigentes.length > 0 ? vigentes : inmetInfo.relevantes;
+      const nivelMaxBanner = Math.max(...baseCor.map(r => r.nivel));
+
+      bannerInmet.className = "inmet-banner active " + (
+        nivelMaxBanner === 3 ? "inmet-vermelho" : (nivelMaxBanner === 2 ? "inmet-laranja" : "inmet-amarelo")
+      );
+
+      const linhasHtml = inmetInfo.relevantes.map(r => {
+        const statusTag = r.futuro
+          ? `<span class="inmet-pill pill-futuro">Previsto</span>`
+          : `<span class="inmet-pill ${r.pillClass}">${r.nome}</span>`;
+        const prazo = r.fimFmt ? ` (até ${r.fimFmt})` : "";
+        return `
+          <div class="inmet-item ${r.futuro ? "futuro" : ""}">
+            ${statusTag}
+            <span><strong>${r.titulo}:</strong> ${r.cidades.join(", ")}${prazo}</span>
+          </div>
+        `;
+      });
+
+      bannerInmet.innerHTML = `
+        <div class="inmet-header">🌩️ Alertas Oficiais INMET na Bacia</div>
+        ${linhasHtml.join("")}
+      `;
+    }
+
+    async function buscarAlertasInmet() {
+      const cacheInmet = lerStorageSeguro("inmet_salvo", {
+        relevantes: [],
+        linhasBoletim: [],
+        alertaPorCidade: {},
+        destaqueInsta: null
+      });
 
       try {
         const resp = await fetch("https://radarmeteorologico.com.br/api/v1/alertas?uf=RJ");
@@ -417,6 +501,7 @@
 
         const relevantes = [];
         const idsAtuais = [];
+        const alertaPorCidade = {};
 
         for (const alerta of lista) {
           const municipios = alerta.municipios || alerta.geocodes || [];
@@ -443,7 +528,6 @@
 
             idsAtuais.push(alerta.id || `${titulo}-${alerta.fim}`);
 
-            // Vincula o alerta ativo (não futuro) de maior gravidade a cada cidade afetada
             if (!futuro) {
               for (const cidade of cidadesAfetadas) {
                 if (!alertaPorCidade[cidade] || meta.nivel > alertaPorCidade[cidade].nivel) {
@@ -460,7 +544,6 @@
           }
         }
 
-        // Ordena: primeiro os vigentes (futuro: false), depois os mais graves (nivel desc)
         relevantes.sort((a, b) => {
           if (a.futuro !== b.futuro) return a.futuro ? 1 : -1;
           return b.nivel - a.nivel;
@@ -469,32 +552,7 @@
         if (relevantes.length > 0) {
           const vigentes = relevantes.filter(r => !r.futuro);
           const futuros = relevantes.filter(r => r.futuro);
-          const baseCor = vigentes.length > 0 ? vigentes : relevantes;
-          const nivelMaxBanner = Math.max(...baseCor.map(r => r.nivel));
 
-          bannerInmet.className = "inmet-banner active " + (
-            nivelMaxBanner === 3 ? "inmet-vermelho" : (nivelMaxBanner === 2 ? "inmet-laranja" : "inmet-amarelo")
-          );
-
-          const linhasHtml = relevantes.map(r => {
-            const statusTag = r.futuro
-              ? `<span class="inmet-pill pill-futuro">Previsto</span>`
-              : `<span class="inmet-pill ${r.pillClass}">${r.nome}</span>`;
-            const prazo = r.fimFmt ? ` (até ${r.fimFmt})` : "";
-            return `
-              <div class="inmet-item ${r.futuro ? "futuro" : ""}">
-                ${statusTag}
-                <span><strong>${r.titulo}:</strong> ${r.cidades.join(", ")}${prazo}</span>
-              </div>
-            `;
-          });
-
-          bannerInmet.innerHTML = `
-            <div class="inmet-header">🌩️ Alertas Oficiais INMET na Bacia</div>
-            ${linhasHtml.join("")}
-          `;
-
-          // Prepara linhas limpas para o Boletim WhatsApp
           const linhasBoletimInmet = [];
           if (vigentes.length > 0) {
             linhasBoletimInmet.push(`🌩️ *ALERTAS OFICIAIS INMET (Em vigor)*`);
@@ -510,11 +568,9 @@
             linhasBoletimInmet.push(`📅 _Previsão INMET: ${resumoFuturos}_`);
           }
 
-          // Define destaque único para o Card Instagram (maior severidade em vigor)
           const destaqueInsta = vigentes.length > 0 ? vigentes[0] : futuros[0];
 
-          // Notificação nativa apenas para alertas graves novos
-          const alertasNotificados = JSON.parse(localStorage.getItem("inmet_notificados") || "[]");
+          const alertasNotificados = lerStorageSeguro("inmet_notificados", []);
           const novoGrave = vigentes.some(v => v.nivel >= 2 && !alertasNotificados.includes(v.id));
           if (novoGrave) {
             tocarSomAlerta();
@@ -525,22 +581,27 @@
               });
             }
           }
-          localStorage.setItem("inmet_notificados", JSON.stringify(idsAtuais));
+          salvarStorageSeguro("inmet_notificados", idsAtuais);
 
-          return {
+          const infoAtualizada = {
+            relevantes,
             linhasBoletim: linhasBoletimInmet,
             alertaPorCidade,
             destaqueInsta
           };
+          salvarStorageSeguro("inmet_salvo", infoAtualizada);
+          aplicarBannerInmet(infoAtualizada);
+          return infoAtualizada;
         } else {
-          bannerInmet.className = "inmet-banner";
-          bannerInmet.innerHTML = "";
-          localStorage.removeItem("inmet_notificados");
-          return { linhasBoletim: [], alertaPorCidade: {}, destaqueInsta: null };
+          const vazio = { relevantes: [], linhasBoletim: [], alertaPorCidade: {}, destaqueInsta: null };
+          salvarStorageSeguro("inmet_salvo", vazio);
+          removerStorageSeguro("inmet_notificados");
+          aplicarBannerInmet(vazio);
+          return vazio;
         }
       } catch (e) {
-        bannerInmet.className = "inmet-banner";
-        return { linhasBoletim: [], alertaPorCidade: {}, destaqueInsta: null };
+        aplicarBannerInmet(cacheInmet);
+        return cacheInmet;
       }
     }
 
@@ -587,14 +648,12 @@
         canvas.height = 1920;
         const ctx = canvas.getContext("2d");
 
-        // Fundo escuro gradiente
         const grad = ctx.createLinearGradient(0, 0, 0, 1920);
         grad.addColorStop(0, "#0f172a");
         grad.addColorStop(1, "#090d16");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, 1080, 1920);
 
-        // Cabeçalho
         ctx.fillStyle = "#38bdf8";
         ctx.font = "700 26px system-ui, -apple-system, sans-serif";
         ctx.fillText("MONITORAMENTO HIDROLÓGICO", 56, 74);
@@ -614,7 +673,6 @@
         let yAtual = 204;
         const temInmet = Boolean(ultimoDestaqueInmetImagem);
 
-        // Faixa de Alerta INMET no topo da arte (quando ativo)
         if (temInmet) {
           const av = ultimoDestaqueInmetImagem;
           const coresInmet = av.nivel === 3
@@ -631,7 +689,6 @@
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Pílula de severidade
           const tagTxt = av.futuro ? "PREVISTO INMET" : `INMET • ${av.nome.toUpperCase()}`;
           ctx.font = "800 18px system-ui, -apple-system, sans-serif";
           const tagW = ctx.measureText(tagTxt).width + 26;
@@ -642,7 +699,6 @@
           ctx.fillStyle = av.nivel === 1 && !av.futuro ? "#0f172a" : "#ffffff";
           ctx.fillText(tagTxt, 87, yAtual + 40);
 
-          // Texto do evento e prazo
           ctx.fillStyle = coresInmet.txt;
           ctx.font = "700 22px system-ui, -apple-system, sans-serif";
           const prazoTxt = av.fimFmt ? ` (até ${av.fimFmt})` : "";
@@ -655,23 +711,20 @@
         const gap = temInmet ? 18 : 22;
 
         for (const item of ultimosDadosImagem) {
-          // Fundo do cartão
-          ctx.fillStyle = item.emAlerta ? "#2b1620" : "#1e293b";
+          ctx.fillStyle = item.semDadosAna ? "#262322" : (item.emAlerta ? "#2b1620" : "#1e293b");
           desenharRetanguloArredondado(ctx, 56, yAtual, 968, cardH, 20);
           ctx.fill();
 
-          // Borda lateral de status
-          ctx.fillStyle = item.emAlerta ? "#ef4444" : "#22c55e";
+          ctx.fillStyle = item.semDadosAna ? "#f59e0b" : (item.emAlerta ? "#ef4444" : "#22c55e");
           desenharRetanguloArredondado(ctx, 56, yAtual, 12, cardH, 6);
           ctx.fill();
 
-          // Linha 1: Nome da Cidade + Badges + Código da Estação
           ctx.fillStyle = "#f8fafc";
           ctx.font = "800 34px system-ui, -apple-system, sans-serif";
           ctx.fillText(item.nome, 92, yAtual + 44);
           let cursorX = 92 + ctx.measureText(item.nome).width + 14;
 
-          if (item.emAlerta) {
+          if (item.emAlerta && !item.semDadosAna) {
             ctx.fillStyle = "#ef4444";
             desenharRetanguloArredondado(ctx, cursorX, yAtual + 18, 230, 32, 16);
             ctx.fill();
@@ -702,7 +755,6 @@
           ctx.fillText(`Estação ${item.codigo}`, 996, yAtual + 42);
           ctx.textAlign = "left";
 
-          // Linha 2: Barra de Previsão do Tempo
           const yBarraClima = yAtual + 62;
           ctx.fillStyle = "rgba(56, 189, 248, 0.09)";
           desenharRetanguloArredondado(ctx, 90, yBarraClima, 908, 44, 10);
@@ -723,13 +775,19 @@
             ctx.textAlign = "left";
           }
 
-          // Linha 3: Caixa das 3 Métricas Completas
+          if (item.semDadosAna) {
+            ctx.fillStyle = "#fca5a5";
+            ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+            ctx.fillText("Aguardando leitura telemétrica da ANA para esta estação.", 92, yAtual + 175);
+            yAtual += cardH + gap;
+            continue;
+          }
+
           const yMetricas = yAtual + 118;
           ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
           desenharRetanguloArredondado(ctx, 90, yMetricas, 908, 138, 14);
           ctx.fill();
 
-          // Coluna 1: Vazão Atual + Taxa + Leitura Anterior
           ctx.fillStyle = "#94a3b8";
           ctx.font = "600 19px system-ui, -apple-system, sans-serif";
           ctx.fillText("Vazão Atual", 114, yMetricas + 28);
@@ -758,7 +816,6 @@
           ctx.font = "500 18px system-ui, -apple-system, sans-serif";
           ctx.fillText(item.anteriorTexto, 114, yMetricas + 122);
 
-          // Coluna 2: Nível (Cota) + Variação cm
           ctx.fillStyle = "#94a3b8";
           ctx.font = "600 19px system-ui, -apple-system, sans-serif";
           ctx.fillText("Nível (Cota)", 450, yMetricas + 28);
@@ -773,7 +830,6 @@
             ctx.fillText(item.nivelVar, 450, yMetricas + 100);
           }
 
-          // Coluna 3: Chuva + Subtítulo
           ctx.fillStyle = "#94a3b8";
           ctx.font = "600 19px system-ui, -apple-system, sans-serif";
           ctx.fillText(item.chuvaLabel, 750, yMetricas + 28);
@@ -786,7 +842,6 @@
           ctx.font = "500 18px system-ui, -apple-system, sans-serif";
           ctx.fillText(item.chuvaSub, 750, yMetricas + 100);
 
-          // Linha 4: Mini Gráfico de Tendência (Sparkline)
           const ySpark = yAtual + 268;
           ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
           desenharRetanguloArredondado(ctx, 90, ySpark, 908, 50, 10);
@@ -844,7 +899,6 @@
             ctx.fillText("Tendência do dia em coleta", 112, ySpark + 32);
           }
 
-          // Linha 5: Rodapé do cartão (Leitura ANA ou aviso de montante)
           if (item.avisoMontante) {
             ctx.fillStyle = "#fde68a";
             ctx.font = "600 18px system-ui, -apple-system, sans-serif";
@@ -863,7 +917,6 @@
           yAtual += cardH + gap;
         }
 
-        // Rodapé geral
         ctx.fillStyle = "#64748b";
         ctx.font = "500 22px system-ui, -apple-system, sans-serif";
         ctx.fillText("Fonte: Telemetria ANA / Open-Meteo / INMET  •  Alerta preventivo ≥ 700 m³/s", 56, 1886);
@@ -906,11 +959,12 @@
       return "☁️ Nublado";
     }
 
-    async function buscarClima(lat, lon) {
+    async function buscarClima(codigo, lat, lon) {
+      const cacheKey = `clima_salvo_${codigo}`;
       try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&hourly=precipitation_probability,precipitation&forecast_days=2&timezone=America%2FSao_Paulo`;
         const resp = await fetch(url);
-        if (!resp.ok) return null;
+        if (!resp.ok) throw new Error("Falha clima");
         const dados = await resp.json();
 
         const temp = Math.round(dados.current.temperature_2m);
@@ -924,9 +978,11 @@
         const somaMm6h = mms6h.length ? mms6h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
         const somaMm24h = mms24h.length ? mms24h.reduce((a, b) => a + b, 0).toFixed(1) : "0.0";
 
-        return { temp, desc, maxProb, somaMm6h, somaMm24h };
+        const climaObj = { temp, desc, maxProb, somaMm6h, somaMm24h };
+        salvarStorageSeguro(cacheKey, climaObj);
+        return climaObj;
       } catch (e) {
-        return null;
+        return lerStorageSeguro(cacheKey, null);
       }
     }
 
@@ -996,14 +1052,37 @@
       `;
     }
 
-    async function buscarEstacao(codigo) {
+    // Consulta ANA respeitando estritamente 1 única tentativa/requisição por ciclo :40
+    async function obterDadosEstacaoCiclo40(codigo, cicloAtual) {
       const cacheKey = `ultima_leitura_${codigo}`;
+      const salvo = lerStorageSeguro(cacheKey, null);
+
+      // 1. Já existe leitura salva para o ciclo :40 vigente -> zero chamadas no Netlify
+      if (salvo && salvo.cicloId === cicloAtual.id) {
+        return { ...salvo, offlineCache: false };
+      }
+
+      // 2. Já foi feita tentativa neste ciclo :40 e falhou -> preserva dado anterior sem gastar créditos
+      if (salvo && salvo.ultimaTentativaCicloId === cicloAtual.id) {
+        return {
+          ...salvo,
+          offlineCache: Boolean(salvo.dataHora),
+          motivoFalha: salvo.ultimoErro || "aguardando próximo ciclo :40"
+        };
+      }
+
+      // 3. Primeira consulta após :40 neste ciclo -> dispara para a Netlify Function com timeout de 8,5s
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8500);
 
       try {
-        const resp = await fetch(`/.netlify/functions/ana?codigo=${codigo}`);
+        const url = `/.netlify/functions/ana?codigo=${codigo}&ciclo=${encodeURIComponent(cicloAtual.id)}`;
+        const resp = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+
         if (!resp.ok) {
           const erroTexto = await resp.text();
-          throw new Error(erroTexto || `Erro ${resp.status}`);
+          throw new Error(erroTexto || `HTTP ${resp.status}`);
         }
         const xmlTexto = await resp.text();
 
@@ -1036,7 +1115,7 @@
         }
 
         if (leiturasValidas.length === 0) {
-          throw new Error("Sem medições de vazão válidas");
+          throw new Error("Sem medições válidas");
         }
 
         leiturasValidas.sort((a, b) => b.ts - a.ts);
@@ -1068,37 +1147,52 @@
           anterior: unicas.length > 1 ? unicas[1] : null,
           chuvaAcumuladaHoje: temSensorChuva ? somaChuvaHoje.toFixed(1) : null,
           serieHistorica,
+          cicloId: cicloAtual.id,
+          cicloLabel: cicloAtual.label,
+          ultimaTentativaCicloId: cicloAtual.id,
+          ultimoErro: null,
           offlineCache: false
         };
 
-        localStorage.setItem(cacheKey, JSON.stringify(resultado));
+        salvarStorageSeguro(cacheKey, resultado);
         return resultado;
 
       } catch (erro) {
-        const salvo = localStorage.getItem(cacheKey);
-        if (salvo) {
-          const dadosBackup = JSON.parse(salvo);
-          dadosBackup.offlineCache = true;
-          dadosBackup.motivoFalha = erro.message;
-          return dadosBackup;
+        clearTimeout(timeoutId);
+        const msgErro = erro.name === "AbortError" ? "Tempo esgotado (ANA)" : (erro.message || "Falha ANA");
+
+        if (salvo && salvo.dataHora) {
+          const backupPreservado = {
+            ...salvo,
+            ultimaTentativaCicloId: cicloAtual.id,
+            ultimoErro: msgErro
+          };
+          salvarStorageSeguro(cacheKey, backupPreservado);
+          return {
+            ...backupPreservado,
+            offlineCache: true,
+            motivoFalha: msgErro
+          };
         }
-        throw erro;
+
+        // Mesmo sem dado anterior, marca que este ciclo já foi tentado para evitar loop de gasto
+        salvarStorageSeguro(cacheKey, {
+          ultimaTentativaCicloId: cicloAtual.id,
+          ultimoErro: msgErro
+        });
+
+        throw new Error(msgErro);
       }
     }
 
-    async function atualizarTudo() {
-      const btn = document.getElementById("btnAtualizar");
-      const status = document.getElementById("statusGeral");
+    // Monta e exibe todos os cards na tela (usado tanto na abertura instantânea quanto após atualizar)
+    function renderizarPainel(resultados, inmetInfo, cicloAtual, dispararAlertasSonoros = false) {
       const lista = document.getElementById("listaEstacoes");
       const banner = document.getElementById("bannerAlerta");
 
-      btn.disabled = true;
-      status.textContent = "Consultando telemetria da ANA, alertas INMET e previsão...";
+      ultimoDestaqueInmetImagem = inmetInfo?.destaqueInsta || null;
+      const patamaresSalvos = lerStorageSeguro("patamares_paraiba", {});
 
-      const inmetInfo = await buscarAlertasInmet();
-      ultimoDestaqueInmetImagem = inmetInfo.destaqueInsta;
-
-      const patamaresSalvos = JSON.parse(localStorage.getItem("patamares_paraiba") || "{}");
       let mensagensBanner = [];
       let alertasMontante = [];
       let linhasBoletim = [
@@ -1106,7 +1200,7 @@
         `🕒 ${new Date().toLocaleString("pt-BR")}\n`
       ];
 
-      if (inmetInfo.linhasBoletim.length > 0) {
+      if (inmetInfo?.linhasBoletim?.length > 0) {
         inmetInfo.linhasBoletim.forEach(linha => linhasBoletim.push(linha));
         linhasBoletim.push("");
       }
@@ -1114,24 +1208,15 @@
       ultimosDadosImagem = [];
       let htmlCards = "";
 
-      for (const est of ESTACOES) {
-        const clima = await buscarClima(est.lat, est.lon);
-        const inmetCidade = inmetInfo.alertaPorCidade[est.nome] || null;
-        let dado = null;
-        let erro = null;
-
-        try {
-          dado = await buscarEstacao(est.codigo);
-        } catch (e) {
-          erro = e;
-        }
+      for (const { est, clima, dado, erro } of resultados) {
+        const inmetCidade = inmetInfo?.alertaPorCidade?.[est.nome] || null;
 
         const climaHtml = clima
           ? `<div class="weather-bar">
                <span class="weather-main">${clima.desc} • ${clima.temp}°C</span>
-               <span class="weather-rain">6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm</span>
+               <span class="weather-rain">6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • Prev. 24h: ${clima.somaMm24h} mm</span>
              </div>`
-          : `<div class="weather-bar"><span class="weather-main">Previsão do tempo indisponível</span></div>`;
+          : `<div class="weather-bar"><span class="weather-main">Aguardando previsão do tempo...</span></div>`;
 
         const badgeInmetHtml = inmetCidade
           ? `<span class="badge-inmet-card badge-inmet-${inmetCidade.nivel}" title="Alerta oficial INMET vigente até ${inmetCidade.fimFmt}">
@@ -1139,16 +1224,18 @@
              </span>`
           : "";
 
-        if (dado) {
+        if (dado && dado.dataHora) {
           const patamarAtual = calcularPatamar(dado.vazaoNum);
           const patamarAnterior = patamaresSalvos[est.codigo] || 0;
           const emAlerta = patamarAtual >= VAZAO_BASE_ALERTA;
 
-          if (patamarAtual > patamarAnterior) {
+          if (dispararAlertasSonoros && patamarAtual > patamarAnterior) {
             dispararAlertaSistema(est.nome, dado.vazao, patamarAtual);
           }
 
-          patamaresSalvos[est.codigo] = patamarAtual;
+          if (dispararAlertasSonoros) {
+            patamaresSalvos[est.codigo] = patamarAtual;
+          }
 
           if (emAlerta) {
             mensagensBanner.push(`${est.nome}: ${dado.vazao} m³/s (Patamar ${patamarAtual}+)`);
@@ -1188,7 +1275,7 @@
           if (!temChuvaAna) {
             chuvaLabel = "Chuva Prev. (24h)";
             chuvaVal = clima ? `${clima.somaMm24h} mm` : "N/D";
-            chuvaSub = dado.offlineCache ? "Previsão (cache antigo)" : "Sem pluviômetro ANA";
+            chuvaSub = dado.offlineCache ? "Previsão atual" : "Sem pluviômetro ANA";
           }
 
           const sparklineHtml = gerarSparklineSvg(dado.serieHistorica);
@@ -1199,7 +1286,7 @@
 
           const rodapeLeitura = dado.offlineCache
             ? `<div class="timestamp offline">⚠️ Instabilidade ANA (${dado.motivoFalha}) — Última leitura salva: ${dado.dataHora}</div>`
-            : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
+            : `<div class="timestamp">Leitura ANA: ${dado.dataHora} (ciclo ${dado.cicloLabel || cicloAtual.label})</div>`;
 
           linhasBoletim.push(
             `📍 *${est.nome}*: ${dado.vazao} m³/s | Nível: ${nivelInfo.textoLimpo} | ${chuvaLabel}: ${chuvaVal} (${dado.dataHora.slice(11, 16)})`
@@ -1208,6 +1295,7 @@
           ultimosDadosImagem.push({
             nome: est.nome,
             codigo: est.codigo,
+            semDadosAna: false,
             patamarAtual,
             emAlerta,
             inmetCidade,
@@ -1266,7 +1354,19 @@
             </div>
           `;
         } else {
+          const msgErro = erro?.message || "Aguardando primeira leitura da ANA";
           linhasBoletim.push(`📍 *${est.nome}*: Sem dados ANA no momento`);
+
+          ultimosDadosImagem.push({
+            nome: est.nome,
+            codigo: est.codigo,
+            semDadosAna: true,
+            emAlerta: false,
+            inmetCidade,
+            climaEsq: clima ? `${clima.desc} • ${clima.temp}°C` : "Previsão indisponível",
+            climaDir: clima ? `6h: ${clima.maxProb}% (${clima.somaMm6h} mm) • 24h: ${clima.somaMm24h} mm` : ""
+          });
+
           htmlCards += `
             <div class="card warn">
               <div class="card-header">
@@ -1277,8 +1377,8 @@
                 <span class="code">Estação ${est.codigo}</span>
               </div>
               ${climaHtml}
-              <div style="font-size: 0.85rem; color: #fca5a5;">
-                Falha na consulta ANA (${erro.message}). Tente atualizar novamente em instantes.
+              <div style="font-size: 0.85rem; color: #fde68a;">
+                ${msgErro}. Próxima verificação automática às ${cicloAtual.proximoLabel}.
               </div>
             </div>
           `;
@@ -1286,7 +1386,9 @@
       }
 
       ultimoResumoBoletim = linhasBoletim.join("\n");
-      localStorage.setItem("patamares_paraiba", JSON.stringify(patamaresSalvos));
+      if (dispararAlertasSonoros) {
+        salvarStorageSeguro("patamares_paraiba", patamaresSalvos);
+      }
 
       if (mensagensBanner.length > 0) {
         banner.innerHTML = `⚠️ <strong>Atenção — Vazão elevada:</strong><br>` + mensagensBanner.join(" • ");
@@ -1296,8 +1398,87 @@
       }
 
       lista.innerHTML = htmlCards;
-      status.textContent = `Última verificação: ${new Date().toLocaleTimeString("pt-BR")}`;
-      btn.disabled = false;
+    }
+
+    // Exibe instantaneamente tudo o que já está salvo antes de bater na rede (zero tela vazia)
+    function renderizarEstadoInicial() {
+      const cicloAtual = obterInfoCiclo40();
+      const inmetSalvo = lerStorageSeguro("inmet_salvo", {
+        relevantes: [],
+        linhasBoletim: [],
+        alertaPorCidade: {},
+        destaqueInsta: null
+      });
+      aplicarBannerInmet(inmetSalvo);
+
+      const resultadosIniciais = ESTACOES.map((est) => {
+        const clima = lerStorageSeguro(`clima_salvo_${est.codigo}`, null);
+        const salvoAna = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
+        const temDadoValido = salvoAna && salvoAna.dataHora;
+        return {
+          est,
+          clima,
+          dado: temDadoValido ? { ...salvoAna, offlineCache: salvoAna.cicloId !== cicloAtual.id } : null,
+          erro: temDadoValido ? null : { message: "Carregando leitura da estação..." }
+        };
+      });
+
+      renderizarPainel(resultadosIniciais, inmetSalvo, cicloAtual, false);
+    }
+
+    async function atualizarTudo() {
+      const btn = document.getElementById("btnAtualizar");
+      const status = document.getElementById("statusGeral");
+
+      btn.disabled = true;
+      const cicloAtual = obterInfoCiclo40();
+
+      const precisaAnaAlguma = ESTACOES.some((est) => {
+        const salvo = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
+        return !salvo || !salvo.dataHora
+          ? salvo?.ultimaTentativaCicloId !== cicloAtual.id
+          : (salvo.cicloId !== cicloAtual.id && salvo.ultimaTentativaCicloId !== cicloAtual.id);
+      });
+
+      status.textContent = precisaAnaAlguma
+        ? `Consultando ANA (ciclo ${cicloAtual.label}), INMET e previsão do tempo...`
+        : `Atualizando previsão do tempo e INMET (ANA mantida do ciclo ${cicloAtual.label})...`;
+
+      try {
+        const inmetInfo = await buscarAlertasInmet();
+
+        const promessasEstacoes = ESTACOES.map(async (est, idx) => {
+          const climaPromise = buscarClima(est.codigo, est.lat, est.lon);
+
+          const salvoLocal = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
+          const vaiRequisitarAna = !salvoLocal || !salvoLocal.dataHora
+            ? salvoLocal?.ultimaTentativaCicloId !== cicloAtual.id
+            : (salvoLocal.cicloId !== cicloAtual.id && salvoLocal.ultimaTentativaCicloId !== cicloAtual.id);
+
+          if (vaiRequisitarAna && idx > 0) {
+            await esperar(idx * 450);
+          }
+
+          const anaPromise = obterDadosEstacaoCiclo40(est.codigo, cicloAtual)
+            .then((dado) => ({ dado, erro: null }))
+            .catch((erro) => ({ dado: null, erro }));
+
+          const [clima, anaRes] = await Promise.all([climaPromise, anaPromise]);
+          return { est, clima, dado: anaRes.dado, erro: anaRes.erro };
+        });
+
+        const resultados = await Promise.all(promessasEstacoes);
+        renderizarPainel(resultados, inmetInfo, cicloAtual, true);
+
+        const horaAgora = new Date().toLocaleTimeString("pt-BR");
+        status.textContent = precisaAnaAlguma
+          ? `Atualizado às ${horaAgora} • ANA coletada (ciclo ${cicloAtual.label} — próxima janela às ${cicloAtual.proximoLabel})`
+          : `Clima e INMET atualizados às ${horaAgora} • ANA salva do ciclo ${cicloAtual.label} (próxima janela às ${cicloAtual.proximoLabel})`;
+      } catch (erroGeral) {
+        status.textContent = `Aviso: ${erroGeral.message}`;
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     if ("Notification" in window && Notification.permission === "granted") {
@@ -1305,15 +1486,19 @@
     }
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js");
+      navigator.serviceWorker.register("sw.js").catch(() => {});
     }
 
+    // 1. Mostra imediatamente o que está salvo (zero tela branca)
+    renderizarEstadoInicial();
+
+    // 2. Atualiza Clima/INMET (e ANA somente se já virou novo ciclo :40)
     atualizarTudo();
 
     function agendarProximaAtualizacao() {
       const agora = new Date();
       const alvo = new Date(agora);
-      alvo.setMinutes(41, 5, 0);
+      alvo.setMinutes(40, 10, 0);
 
       if (agora >= alvo) {
         alvo.setHours(alvo.getHours() + 1);
