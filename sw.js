@@ -1,4 +1,4 @@
-const CACHE_NAME = "monitor-paraiba-v2";
+const CACHE_NAME = "monitor-paraiba-v3";
 const APP_SHELL = ["./", "./index.html", "./manifest.json"];
 
 self.addEventListener("install", (event) => {
@@ -41,7 +41,7 @@ self.addEventListener("fetch", (event) => {
 
   // Baixa sempre a versão mais nova quando há rede e salva cópia para uso offline
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: "no-store" })
       .then((response) => {
         if (response && response.ok) {
           const clone = response.clone();
