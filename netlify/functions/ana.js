@@ -10,17 +10,6 @@ function formatarDataBR(offsetDias = 0) {
   return `${d}/${m}/${a}`;
 }
 
-function dadoEstaAtualizado(xml) {
-  const agoraBR = obterAgoraBrasilia(0);
-  const ano = agoraBR.getUTCFullYear();
-  const mes = String(agoraBR.getUTCMonth() + 1).padStart(2, "0");
-  const dia = String(agoraBR.getUTCDate()).padStart(2, "0");
-  const horaAtual = String(agoraBR.getUTCHours()).padStart(2, "0");
-
-  const padraoHoraAtual = `${ano}-${mes}-${dia} ${horaAtual}:`;
-  return xml.includes(padraoHoraAtual);
-}
-
 function segundosAteProximaJanelaANA() {
   const agoraBR = obterAgoraBrasilia(0);
   const minAtual = agoraBR.getUTCMinutes();
@@ -31,12 +20,22 @@ function segundosAteProximaJanelaANA() {
     ? minutoAlvo - minAtual
     : 60 - minAtual + minutoAlvo;
 
-  return Math.max(60, minutosRestantes * 60 - segAtual);
+  // Garante no mínimo 120s na borda exata da virada e expira logo após o próximo :40
+  return Math.max(120, minutosRestantes * 60 - segAtual + 15);
 }
 
-async function fetchComTimeout(url, timeoutMs) {
+async function fetchComTimeout(url, timeoutMs, externalSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      throw new DOMException("Aborted", "AbortError");
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   try {
     const resp = await fetch(url, {
@@ -47,12 +46,22 @@ async function fetchComTimeout(url, timeoutMs) {
         "Connection": "close"
       }
     });
-    clearTimeout(timer);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return await resp.text();
-  } catch (err) {
+
+    const xml = await resp.text();
+    const temRegistros = xml && xml.includes("DadosHidrometereologicos");
+    const temVazaoValida = temRegistros && /<Vazao>\s*[^<\s]+/i.test(xml);
+
+    if (!temVazaoValida) {
+      throw new Error("ANA retornou resposta sem medições válidas de vazão");
+    }
+
+    return xml;
+  } finally {
     clearTimeout(timer);
-    throw err;
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
@@ -63,16 +72,21 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
     `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`
   ];
 
-  let ultimoErro;
-  for (const url of urls) {
-    try {
-      // Timeout curto (9s) por tentativa para não estourar o limite da Netlify Function
-      return await fetchComTimeout(url, 9000);
-    } catch (err) {
-      ultimoErro = err;
-    }
+  const raceController = new AbortController();
+
+  try {
+    // Dispara HTTPS e HTTP em paralelo: o primeiro que devolver XML válido vence e cancela o outro
+    const xml = await Promise.any(
+      urls.map((url) => fetchComTimeout(url, 7500, raceController.signal))
+    );
+    raceController.abort();
+    return xml;
+  } catch (err) {
+    raceController.abort();
+    const erros = err.errors || [];
+    const houveTimeout = erros.some((e) => e.name === "AbortError");
+    throw new Error(houveTimeout ? "Timeout ANA (>7.5s)" : (erros[0]?.message || "Falha na ANA"));
   }
-  throw ultimoErro;
 }
 
 export async function handler(event) {
@@ -81,49 +95,12 @@ export async function handler(event) {
     return { statusCode: 400, body: "Código da estação ausente" };
   }
 
+  const ontem = formatarDataBR(-1);
   const hoje = formatarDataBR(0);
 
   try {
-    let xml = await consultarAnaPeriodo(codigo, hoje, hoje);
-
-    if (!xml || !xml.includes("DadosHidrometereologicos")) {
-      const ontem = formatarDataBR(-1);
-      xml = await consultarAnaPeriodo(codigo, ontem, hoje);
-    }
-
-    if (!xml || !xml.includes("DadosHidrometereologicos")) {
-      return {
-        statusCode: 502,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-          "Cache-Control": "no-store"
-        },
-        body: "ANA retornou resposta sem medições"
-      };
-    }
-
-    const atualizado = dadoEstaAtualizado(xml);
-    const ttlSegundos = atualizado ? segundosAteProximaJanelaANA() : 300;
+    const xml = await consultarAnaPeriodo(codigo, ontem, hoje);
+    const ttlSegundos = segundosAteProximaJanelaANA();
 
     return {
-      statusCode: 200,
-      headers: {
-        "Content-Type": "application/xml; charset=utf-8",
-        "Access-Control-Allow-Origin": "*",
-        "Netlify-CDN-Cache-Control": `public, s-maxage=${ttlSegundos}, stale-while-revalidate=120, stale-if-error=3600`,
-        "Cache-Control": `public, max-age=${Math.min(ttlSegundos, 300)}`
-      },
-      body: xml
-    };
-  } catch (err) {
-    const msg = err.name === "AbortError" ? "Timeout ANA (>9s x2)" : err.message;
-    return {
-      statusCode: 502,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "no-store"
-      },
-      body: msg
-    };
-  }
-}
+      statusCode: 2
