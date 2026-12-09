@@ -309,6 +309,8 @@
 
     const VAZAO_BASE_ALERTA = 700;
     const DEGRAU_ALERTA = 100;
+    const MINUTO_CICLO = 50;
+    const INTERVALO_RETENTATIVA_MS = 15 * 60 * 1000;
     let ultimoResumoBoletim = "";
     let ultimosDadosImagem = [];
     let ultimoDestaqueInmetImagem = null;
@@ -337,21 +339,21 @@
       } catch (e) {}
     }
 
-    // Calcula o ciclo :40 vigente (ex.: 09:59 -> ciclo 09:40; 09:35 -> ciclo 08:40)
-    function obterInfoCiclo40(agora = new Date()) {
+    // Calcula o ciclo :50 vigente (ex.: 11:55 -> ciclo 11:50; 11:35 -> ciclo 10:50)
+    function obterInfoCiclo50(agora = new Date()) {
       const base = new Date(agora);
-      if (base.getMinutes() < 40) {
+      if (base.getMinutes() < MINUTO_CICLO) {
         base.setHours(base.getHours() - 1);
       }
-      base.setMinutes(40, 0, 0);
+      base.setMinutes(MINUTO_CICLO, 0, 0);
 
       const pad = (n) => String(n).padStart(2, "0");
-      const id = `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}T${pad(base.getHours())}:40`;
-      const label = `${pad(base.getHours())}:40`;
+      const id = `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}T${pad(base.getHours())}:${pad(MINUTO_CICLO)}`;
+      const label = `${pad(base.getHours())}:${pad(MINUTO_CICLO)}`;
 
       const proximo = new Date(base);
       proximo.setHours(proximo.getHours() + 1);
-      const proximoLabel = `${pad(proximo.getHours())}:40`;
+      const proximoLabel = `${pad(proximo.getHours())}:${pad(MINUTO_CICLO)}`;
 
       return { id, label, proximoLabel, baseTs: base.getTime() };
     }
@@ -363,19 +365,43 @@
       return NaN;
     }
 
-    // Verifica se a medição já é da hora exata do ciclo (ex.: leitura das 10:00 no ciclo das 10:40)
+    // Verifica se a medição já é da hora esperada do ciclo (ex.: leitura das 11:00 no ciclo das 11:50)
     function leituraJaEhDaHoraDoCiclo(item, cicloAtual) {
       const leituraTs = extrairTimestampLeitura(item);
       if (isNaN(leituraTs) || !cicloAtual?.baseTs) return false;
-      return (cicloAtual.baseTs - leituraTs) <= 45 * 60 * 1000;
+      return (cicloAtual.baseTs - leituraTs) <= 55 * 60 * 1000;
     }
 
-    // Considera fora do ciclo apenas quando o atraso supera 1h50 em relação à virada :40
-    // (cobre a leitura da hora atual e até 1h de defasagem normal entre estações no Hidroweb)
+    // Considera fora do ciclo quando a leitura ainda não corresponde à hora do ciclo :50 vigente
     function estaForaDoCiclo(item, cicloAtual) {
       const leituraTs = extrairTimestampLeitura(item);
       if (isNaN(leituraTs) || !cicloAtual?.baseTs) return true;
-      return (cicloAtual.baseTs - leituraTs) > 110 * 60 * 1000;
+      return (cicloAtual.baseTs - leituraTs) > 65 * 60 * 1000;
+    }
+
+    // Decide se precisa consultar a Netlify Function agora (1x no ciclo :50 + no máximo 1 retentativa após 15 min se ainda atrasada)
+    function avaliarNecessidadeConsultaAna(salvo, cicloAtual, forcarManual = false) {
+      if (forcarManual) {
+        return { consultar: true, tentativaNum: `manual-${Date.now()}` };
+      }
+
+      if (salvo && salvo.dataHora && leituraJaEhDaHoraDoCiclo(salvo, cicloAtual)) {
+        return { consultar: false, tentativaNum: 0 };
+      }
+
+      const mesmoCiclo = salvo && salvo.tentativasCicloId === cicloAtual.id;
+      const tentativasCount = mesmoCiclo ? (salvo.tentativasCount || 1) : 0;
+
+      if (tentativasCount === 0) {
+        return { consultar: true, tentativaNum: 1 };
+      }
+
+      const passouIntervalo = (Date.now() - (salvo.ultimaTentativaTs || 0)) >= INTERVALO_RETENTATIVA_MS;
+      if (tentativasCount < 2 && passouIntervalo) {
+        return { consultar: true, tentativaNum: tentativasCount + 1 };
+      }
+
+      return { consultar: false, tentativaNum: tentativasCount };
     }
 
     function esperar(ms) {
@@ -1106,31 +1132,33 @@
       `;
     }
 
-    // Consulta ANA respeitando estritamente 1 única tentativa automática por ciclo :40
-    async function obterDadosEstacaoCiclo40(codigo, cicloAtual, forcarManual = false) {
+    // Consulta ANA no ciclo :50; só marca o ciclo como concluído se a leitura já for da hora esperada
+    async function obterDadosEstacaoCiclo50(codigo, cicloAtual, forcarManual = false) {
       const cacheKey = `ultima_leitura_${codigo}`;
       const salvo = lerStorageSeguro(cacheKey, null);
+      const plano = avaliarNecessidadeConsultaAna(salvo, cicloAtual, forcarManual);
 
-      // 1. Já existe leitura válida salva deste ciclo (ou a medição já é da hora atual do ciclo) -> zero chamadas no Netlify
-      if (salvo && salvo.dataHora && (salvo.cicloId === cicloAtual.id || leituraJaEhDaHoraDoCiclo(salvo, cicloAtual))) {
-        return { ...salvo, cicloId: cicloAtual.id, offlineCache: false };
+      // 1. Não precisa bater na rede agora (já tem a leitura da hora ou aguarda janela de retentativa)
+      if (!plano.consultar) {
+        const atualizada = salvo && salvo.dataHora && leituraJaEhDaHoraDoCiclo(salvo, cicloAtual);
+        if (salvo && salvo.dataHora) {
+          return {
+            ...salvo,
+            cicloId: atualizada ? cicloAtual.id : salvo.cicloId,
+            offlineCache: !atualizada,
+            motivoFalha: atualizada ? null : (salvo.ultimoErro || "aguardando lote da ANA")
+          };
+        }
       }
 
-      // 2. Já foi feita tentativa neste ciclo :40 e falhou -> preserva dado anterior sem gastar créditos (exceto no clique manual)
-      if (!forcarManual && salvo && salvo.ultimaTentativaCicloId === cicloAtual.id) {
-        return {
-          ...salvo,
-          offlineCache: Boolean(salvo.dataHora),
-          motivoFalha: salvo.ultimoErro || "indisponível no momento"
-        };
-      }
-
-      // 3. Dispara para a Netlify Function com folga de 13s (superior ao teto de 10s do servidor)
+      // 2. Dispara para a Netlify Function com folga de 13s
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 13000);
+      const agoraTs = Date.now();
+      const contagemAtual = typeof plano.tentativaNum === "number" ? plano.tentativaNum : 2;
 
       try {
-        const url = `/.netlify/functions/ana?codigo=${codigo}&ciclo=${encodeURIComponent(cicloAtual.id)}`;
+        const url = `/.netlify/functions/ana?codigo=${codigo}&ciclo=${encodeURIComponent(cicloAtual.id)}&t=${encodeURIComponent(plano.tentativaNum)}`;
         const resp = await fetch(url, { signal: controller.signal });
         clearTimeout(timeoutId);
 
@@ -1196,16 +1224,21 @@
           .reverse()
           .map(u => ({ dataHora: u.dataHora, vazaoNum: u.vazaoNum }));
 
+        const leituraMaisRecente = unicas[0];
+        const jaEhDaHora = leituraJaEhDaHoraDoCiclo(leituraMaisRecente, cicloAtual);
+
         const resultado = {
-          ...unicas[0],
+          ...leituraMaisRecente,
           anterior: unicas.length > 1 ? unicas[1] : null,
           chuvaAcumuladaHoje: temSensorChuva ? somaChuvaHoje.toFixed(1) : null,
           serieHistorica,
-          cicloId: cicloAtual.id,
+          cicloId: jaEhDaHora ? cicloAtual.id : (salvo?.cicloId || null),
           cicloLabel: cicloAtual.label,
-          ultimaTentativaCicloId: cicloAtual.id,
-          ultimoErro: null,
-          offlineCache: false
+          tentativasCicloId: cicloAtual.id,
+          tentativasCount: contagemAtual,
+          ultimaTentativaTs: agoraTs,
+          ultimoErro: jaEhDaHora ? null : "ANA ainda não publicou a medição desta hora",
+          offlineCache: !jaEhDaHora
         };
 
         salvarStorageSeguro(cacheKey, resultado);
@@ -1218,7 +1251,9 @@
         if (salvo && salvo.dataHora) {
           const backupPreservado = {
             ...salvo,
-            ultimaTentativaCicloId: cicloAtual.id,
+            tentativasCicloId: cicloAtual.id,
+            tentativasCount: contagemAtual,
+            ultimaTentativaTs: agoraTs,
             ultimoErro: msgErro
           };
           salvarStorageSeguro(cacheKey, backupPreservado);
@@ -1229,9 +1264,10 @@
           };
         }
 
-        // Mesmo sem dado anterior, marca que este ciclo já foi tentado para evitar loop de gasto
         salvarStorageSeguro(cacheKey, {
-          ultimaTentativaCicloId: cicloAtual.id,
+          tentativasCicloId: cicloAtual.id,
+          tentativasCount: contagemAtual,
+          ultimaTentativaTs: agoraTs,
           ultimoErro: msgErro
         });
 
@@ -1341,7 +1377,7 @@
 
           // Exibe o aviso amarelo exclusivamente quando a leitura estiver fora do ciclo vigente
           const rodapeLeitura = foraDoCiclo
-            ? `<div class="timestamp offline">⚠️ Leitura fora do ciclo atual — Última leitura salva: ${dado.dataHora}</div>`
+            ? `<div class="timestamp offline">⚠️ Aguardando leitura da hora atual na ANA — Última leitura: ${dado.dataHora}</div>`
             : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
 
           linhasBoletim.push(
@@ -1458,7 +1494,7 @@
 
     // Exibe instantaneamente tudo o que já está salvo antes de bater na rede (zero tela vazia)
     function renderizarEstadoInicial() {
-      const cicloAtual = obterInfoCiclo40();
+      const cicloAtual = obterInfoCiclo50();
       const inmetSalvo = lerStorageSeguro("inmet_salvo", {
         relevantes: [],
         linhasBoletim: [],
@@ -1487,7 +1523,7 @@
       const status = document.getElementById("statusGeral");
 
       btn.disabled = true;
-      const cicloAtual = obterInfoCiclo40();
+      const cicloAtual = obterInfoCiclo50();
 
       status.textContent = "Atualizando dados de monitoramento...";
 
@@ -1498,16 +1534,13 @@
           const climaPromise = buscarClima(est.codigo, est.lat, est.lon);
 
           const salvoLocal = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
-          const jaTemCicloAtual = salvoLocal && salvoLocal.dataHora &&
-            (salvoLocal.cicloId === cicloAtual.id || leituraJaEhDaHoraDoCiclo(salvoLocal, cicloAtual));
-          const jaTentouCicloAtual = salvoLocal && salvoLocal.ultimaTentativaCicloId === cicloAtual.id;
-          const vaiRequisitarAna = !jaTemCicloAtual && (forcarManual || !jaTentouCicloAtual);
+          const plano = avaliarNecessidadeConsultaAna(salvoLocal, cicloAtual, forcarManual);
 
-          if (vaiRequisitarAna && idx > 0) {
+          if (plano.consultar && idx > 0) {
             await esperar(idx * 650);
           }
 
-          const anaPromise = obterDadosEstacaoCiclo40(est.codigo, cicloAtual, forcarManual)
+          const anaPromise = obterDadosEstacaoCiclo50(est.codigo, cicloAtual, forcarManual)
             .then((dado) => ({ dado, erro: null }))
             .catch((erro) => ({ dado: null, erro }));
 
@@ -1538,13 +1571,13 @@
     // 1. Mostra imediatamente o que está salvo (zero tela branca)
     renderizarEstadoInicial();
 
-    // 2. Atualiza Clima/INMET (e ANA somente se já virou novo ciclo :40)
+    // 2. Atualiza Clima/INMET (e ANA se o ciclo :50 vigente ainda não tiver a leitura da hora)
     atualizarTudo();
 
     function agendarProximaAtualizacao() {
       const agora = new Date();
       const alvo = new Date(agora);
-      alvo.setMinutes(40, 10, 0);
+      alvo.setMinutes(MINUTO_CICLO, 10, 0);
 
       if (agora >= alvo) {
         alvo.setHours(alvo.getHours() + 1);
@@ -1556,6 +1589,12 @@
         agendarProximaAtualizacao();
       }, msRestantes);
     }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        atualizarTudo();
+      }
+    });
 
     agendarProximaAtualizacao();
   </script>
