@@ -282,7 +282,7 @@
         <button class="secondary" id="btnImagem" onclick="gerarImagemInstagram()">📸 Card Instagram</button>
         <button class="secondary" id="btnBoletim" onclick="copiarBoletim()">📋 Copiar Boletim</button>
         <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
-        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
+        <button id="btnAtualizar" onclick="atualizarTudo(true)">Atualizar Agora</button>
       </div>
     </header>
 
@@ -1052,18 +1052,18 @@
       `;
     }
 
-    // Consulta ANA respeitando estritamente 1 única tentativa/requisição por ciclo :40
-    async function obterDadosEstacaoCiclo40(codigo, cicloAtual) {
+    // Consulta ANA respeitando estritamente 1 única tentativa automática por ciclo :40
+    async function obterDadosEstacaoCiclo40(codigo, cicloAtual, forcarManual = false) {
       const cacheKey = `ultima_leitura_${codigo}`;
       const salvo = lerStorageSeguro(cacheKey, null);
 
-      // 1. Já existe leitura salva para o ciclo :40 vigente -> zero chamadas no Netlify
+      // 1. Já existe leitura válida salva para o ciclo :40 vigente -> zero chamadas no Netlify
       if (salvo && salvo.cicloId === cicloAtual.id) {
         return { ...salvo, offlineCache: false };
       }
 
-      // 2. Já foi feita tentativa neste ciclo :40 e falhou -> preserva dado anterior sem gastar créditos
-      if (salvo && salvo.ultimaTentativaCicloId === cicloAtual.id) {
+      // 2. Já foi feita tentativa neste ciclo :40 e falhou -> preserva dado anterior sem gastar créditos (exceto no clique manual)
+      if (!forcarManual && salvo && salvo.ultimaTentativaCicloId === cicloAtual.id) {
         return {
           ...salvo,
           offlineCache: Boolean(salvo.dataHora),
@@ -1071,9 +1071,9 @@
         };
       }
 
-      // 3. Primeira consulta após :40 neste ciclo -> dispara para a Netlify Function com timeout de 8,5s
+      // 3. Dispara para a Netlify Function com folga de 13s (superior ao teto de 10s do servidor)
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8500);
+      const timeoutId = setTimeout(() => controller.abort(), 13000);
 
       try {
         const url = `/.netlify/functions/ana?codigo=${codigo}&ciclo=${encodeURIComponent(cicloAtual.id)}`;
@@ -1426,7 +1426,7 @@
       renderizarPainel(resultadosIniciais, inmetSalvo, cicloAtual, false);
     }
 
-    async function atualizarTudo() {
+    async function atualizarTudo(forcarManual = false) {
       const btn = document.getElementById("btnAtualizar");
       const status = document.getElementById("statusGeral");
 
@@ -1442,15 +1442,15 @@
           const climaPromise = buscarClima(est.codigo, est.lat, est.lon);
 
           const salvoLocal = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
-          const vaiRequisitarAna = !salvoLocal || !salvoLocal.dataHora
-            ? salvoLocal?.ultimaTentativaCicloId !== cicloAtual.id
-            : (salvoLocal.cicloId !== cicloAtual.id && salvoLocal.ultimaTentativaCicloId !== cicloAtual.id);
+          const jaTemCicloAtual = salvoLocal && salvoLocal.dataHora && salvoLocal.cicloId === cicloAtual.id;
+          const jaTentouCicloAtual = salvoLocal && salvoLocal.ultimaTentativaCicloId === cicloAtual.id;
+          const vaiRequisitarAna = !jaTemCicloAtual && (forcarManual || !jaTentouCicloAtual);
 
           if (vaiRequisitarAna && idx > 0) {
-            await esperar(idx * 450);
+            await esperar(idx * 650);
           }
 
-          const anaPromise = obterDadosEstacaoCiclo40(est.codigo, cicloAtual)
+          const anaPromise = obterDadosEstacaoCiclo40(est.codigo, cicloAtual, forcarManual)
             .then((dado) => ({ dado, erro: null }))
             .catch((erro) => ({ dado: null, erro }));
 
