@@ -1,6 +1,6 @@
 {
   "name": "Monitor Rio Paraíba do Sul",
-  "short_name": "Paraíba Monitor",
+  "short_name": "Monitor Paraíba",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0f172a",
