@@ -282,7 +282,7 @@
         <button class="secondary" id="btnImagem" onclick="gerarImagemInstagram()">📸 Card Instagram</button>
         <button class="secondary" id="btnBoletim" onclick="copiarBoletim()">📋 Copiar Boletim</button>
         <button class="secondary" id="btnNotif" onclick="ativarNotificacoes()">🔔 Ativar Alertas</button>
-        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Clima / Alertas</button>
+        <button id="btnAtualizar" onclick="atualizarTudo()">Atualizar Agora</button>
       </div>
     </header>
 
@@ -1067,7 +1067,7 @@
         return {
           ...salvo,
           offlineCache: Boolean(salvo.dataHora),
-          motivoFalha: salvo.ultimoErro || "aguardando próximo ciclo :40"
+          motivoFalha: salvo.ultimoErro || "indisponível no momento"
         };
       }
 
@@ -1286,7 +1286,7 @@
 
           const rodapeLeitura = dado.offlineCache
             ? `<div class="timestamp offline">⚠️ Instabilidade ANA (${dado.motivoFalha}) — Última leitura salva: ${dado.dataHora}</div>`
-            : `<div class="timestamp">Leitura ANA: ${dado.dataHora} (ciclo ${dado.cicloLabel || cicloAtual.label})</div>`;
+            : `<div class="timestamp">Leitura ANA: ${dado.dataHora}</div>`;
 
           linhasBoletim.push(
             `📍 *${est.nome}*: ${dado.vazao} m³/s | Nível: ${nivelInfo.textoLimpo} | ${chuvaLabel}: ${chuvaVal} (${dado.dataHora.slice(11, 16)})`
@@ -1354,7 +1354,7 @@
             </div>
           `;
         } else {
-          const msgErro = erro?.message || "Aguardando primeira leitura da ANA";
+          const msgErro = erro?.message || "Aguardando leitura da estação";
           linhasBoletim.push(`📍 *${est.nome}*: Sem dados ANA no momento`);
 
           ultimosDadosImagem.push({
@@ -1378,7 +1378,7 @@
               </div>
               ${climaHtml}
               <div style="font-size: 0.85rem; color: #fde68a;">
-                ${msgErro}. Próxima verificação automática às ${cicloAtual.proximoLabel}.
+                ${msgErro}. Tente atualizar novamente em instantes.
               </div>
             </div>
           `;
@@ -1433,16 +1433,7 @@
       btn.disabled = true;
       const cicloAtual = obterInfoCiclo40();
 
-      const precisaAnaAlguma = ESTACOES.some((est) => {
-        const salvo = lerStorageSeguro(`ultima_leitura_${est.codigo}`, null);
-        return !salvo || !salvo.dataHora
-          ? salvo?.ultimaTentativaCicloId !== cicloAtual.id
-          : (salvo.cicloId !== cicloAtual.id && salvo.ultimaTentativaCicloId !== cicloAtual.id);
-      });
-
-      status.textContent = precisaAnaAlguma
-        ? `Consultando ANA (ciclo ${cicloAtual.label}), INMET e previsão do tempo...`
-        : `Atualizando previsão do tempo e INMET (ANA mantida do ciclo ${cicloAtual.label})...`;
+      status.textContent = "Atualizando dados de monitoramento...";
 
       try {
         const inmetInfo = await buscarAlertasInmet();
@@ -1471,9 +1462,7 @@
         renderizarPainel(resultados, inmetInfo, cicloAtual, true);
 
         const horaAgora = new Date().toLocaleTimeString("pt-BR");
-        status.textContent = precisaAnaAlguma
-          ? `Atualizado às ${horaAgora} • ANA coletada (ciclo ${cicloAtual.label} — próxima janela às ${cicloAtual.proximoLabel})`
-          : `Clima e INMET atualizados às ${horaAgora} • ANA salva do ciclo ${cicloAtual.label} (próxima janela às ${cicloAtual.proximoLabel})`;
+        status.textContent = `Última verificação: ${horaAgora}`;
       } catch (erroGeral) {
         status.textContent = `Aviso: ${erroGeral.message}`;
       } finally {
