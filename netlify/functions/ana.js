@@ -12,7 +12,7 @@ function formatarDataBR(offsetDias = 0) {
 
 function obterCicloAlvoBrasilia() {
   const agoraBR = obterAgoraBrasilia(0);
-  if (agoraBR.getUTCMinutes() < 30) {
+  if (agoraBR.getUTCMinutes() < 45) {
     agoraBR.setUTCHours(agoraBR.getUTCHours() - 1);
   }
   const pad = (n) => String(n).padStart(2, "0");
@@ -23,17 +23,17 @@ function segundosAteProximaJanelaANA() {
   const agoraBR = obterAgoraBrasilia(0);
   const minAtual = agoraBR.getUTCMinutes();
   const segAtual = agoraBR.getUTCSeconds();
-  const minutoAlvo = 30;
+  const minutoAlvo = 45;
 
   const minutosRestantes = minAtual < minutoAlvo
     ? minutoAlvo - minAtual
     : 60 - minAtual + minutoAlvo;
 
-  // Expira logo após a próxima janela :30 (mínimo de 120s na borda exata)
+  // Expira logo após a próxima janela :45 (mínimo de 120s na borda exata)
   return Math.max(120, minutosRestantes * 60 - segAtual + 15);
 }
 
-// Verifica se o XML já contém medição igual ou posterior à hora-alvo do ciclo (ex.: "2026-12-10T12:00")
+// Verifica se o XML já contém medição igual ou posterior à hora-alvo do ciclo (ex.: "2026-12-10T13:00")
 function xmlJaEstaNoCiclo(xml, cicloAlvo) {
   const alvoNorm = String(cicloAlvo || obterCicloAlvoBrasilia()).trim().replace(" ", "T").slice(0, 16);
   const blocos = xml.match(/<DadosHidrometereologicos[\s\S]*?<\/DadosHidrometereologicos>/gi) || [];
@@ -131,9 +131,9 @@ export async function handler(event) {
     const xml = await consultarAnaPeriodo(codigo, ontem, hoje);
     const atualizadoNoCiclo = xmlJaEstaNoCiclo(xml, ciclo);
 
-    // Se já veio a leitura da hora-alvo, trava na CDN até o próximo :30;
-    // Se ainda veio atrasado, guarda por 20 min (1200s) para proteger créditos e renovar no próximo ciclo de espera.
-    const ttlSegundos = atualizadoNoCiclo ? segundosAteProximaJanelaANA() : 1200;
+    // Se já veio a leitura da hora-alvo, trava na CDN até o próximo :45;
+    // Se ainda veio atrasado, guarda por 15 min (900s) para proteger créditos e renovar na hora cheia seguinte.
+    const ttlSegundos = atualizadoNoCiclo ? segundosAteProximaJanelaANA() : 900;
 
     return {
       statusCode: 200,
