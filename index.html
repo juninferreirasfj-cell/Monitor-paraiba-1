@@ -471,6 +471,41 @@
       }
     }
 
+    // Filtra alertas do INMET para exibir somente os vigentes hoje ou previstos para até amanhã (23:59)
+    function alertaDentroDeHojeOuAmanha(alerta) {
+      const agora = new Date();
+      const limiteAmanha = new Date(
+        agora.getFullYear(),
+        agora.getMonth(),
+        agora.getDate() + 1,
+        23, 59, 59, 999
+      );
+
+      const inicioStr =
+        alerta.inicio ||
+        alerta.data_inicio ||
+        alerta.dataInicio ||
+        alerta.vigencia_inicio ||
+        alerta.onset ||
+        alerta.start;
+
+      if (inicioStr) {
+        const dtInicio = new Date(String(inicioStr).trim().replace(" ", "T"));
+        if (!isNaN(dtInicio.getTime())) {
+          return dtInicio <= limiteAmanha;
+        }
+      }
+
+      if (alerta.futuro && alerta.fim) {
+        const dtFim = new Date(String(alerta.fim).trim().replace(" ", "T"));
+        if (!isNaN(dtFim.getTime())) {
+          return dtFim <= limiteAmanha;
+        }
+      }
+
+      return true;
+    }
+
     function obterMetaNivelInmet(alerta) {
       let nivelNum = Number(alerta.nivel);
       if (isNaN(nivelNum) || nivelNum < 1) {
@@ -542,6 +577,8 @@
         const alertaPorCidade = {};
 
         for (const alerta of lista) {
+          if (!alertaDentroDeHojeOuAmanha(alerta)) continue;
+
           const municipios = alerta.municipios || alerta.geocodes || [];
           const cidadesAfetadas = [...new Set(
             municipios
