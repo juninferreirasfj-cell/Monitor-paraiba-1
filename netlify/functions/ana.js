@@ -10,18 +10,47 @@ function formatarDataBR(offsetDias = 0) {
   return `${d}/${m}/${a}`;
 }
 
+function obterCicloAlvoBrasilia() {
+  const agoraBR = obterAgoraBrasilia(0);
+  if (agoraBR.getUTCMinutes() < 30) {
+    agoraBR.setUTCHours(agoraBR.getUTCHours() - 1);
+  }
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${agoraBR.getUTCFullYear()}-${pad(agoraBR.getUTCMonth() + 1)}-${pad(agoraBR.getUTCDate())}T${pad(agoraBR.getUTCHours())}:00`;
+}
+
 function segundosAteProximaJanelaANA() {
   const agoraBR = obterAgoraBrasilia(0);
   const minAtual = agoraBR.getUTCMinutes();
   const segAtual = agoraBR.getUTCSeconds();
-  const minutoAlvo = 40;
+  const minutoAlvo = 30;
 
   const minutosRestantes = minAtual < minutoAlvo
     ? minutoAlvo - minAtual
     : 60 - minAtual + minutoAlvo;
 
-  // Garante no mínimo 120s na borda exata da virada e expira logo após o próximo :40
+  // Expira logo após a próxima janela :30 (mínimo de 120s na borda exata)
   return Math.max(120, minutosRestantes * 60 - segAtual + 15);
+}
+
+// Verifica se o XML já contém medição igual ou posterior à hora-alvo do ciclo (ex.: "2026-12-10T12:00")
+function xmlJaEstaNoCiclo(xml, cicloAlvo) {
+  const alvoNorm = String(cicloAlvo || obterCicloAlvoBrasilia()).trim().replace(" ", "T").slice(0, 16);
+  const blocos = xml.match(/<DadosHidrometereologicos[\s\S]*?<\/DadosHidrometereologicos>/gi) || [];
+
+  let maiorDataHora = "";
+  for (const bloco of blocos) {
+    const mData = bloco.match(/<DataHora>\s*([^<\s]+(?:\s+[^<\s]+)?)\s*<\/DataHora>/i);
+    const mVazao = bloco.match(/<Vazao>\s*([^<\s]+)\s*<\/Vazao>/i);
+    if (!mData || !mVazao) continue;
+
+    const dataNorm = mData[1].trim().replace(" ", "T").slice(0, 16);
+    if (dataNorm > maiorDataHora) {
+      maiorDataHora = dataNorm;
+    }
+  }
+
+  return Boolean(maiorDataHora) && maiorDataHora >= alvoNorm;
 }
 
 async function fetchComTimeout(url, timeoutMs, externalSignal) {
@@ -90,7 +119,7 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
 }
 
 export async function handler(event) {
-  const { codigo } = event.queryStringParameters || {};
+  const { codigo, ciclo } = event.queryStringParameters || {};
   if (!codigo) {
     return { statusCode: 400, body: "Código da estação ausente" };
   }
@@ -100,7 +129,30 @@ export async function handler(event) {
 
   try {
     const xml = await consultarAnaPeriodo(codigo, ontem, hoje);
-    const ttlSegundos = segundosAteProximaJanelaANA();
+    const atualizadoNoCiclo = xmlJaEstaNoCiclo(xml, ciclo);
+
+    // Se já veio a leitura da hora-alvo, trava na CDN até o próximo :30;
+    // Se ainda veio atrasado, guarda por 20 min (1200s) para proteger créditos e renovar no próximo ciclo de espera.
+    const ttlSegundos = atualizadoNoCiclo ? segundosAteProximaJanelaANA() : 1200;
 
     return {
-      statusCode: 2
+      statusCode: 200,
+      headers: {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": "public, max-age=60, must-revalidate",
+        "CDN-Cache-Control": `public, s-maxage=${ttlSegundos}, durable`,
+        "Netlify-CDN-Cache-Control": `public, s-maxage=${ttlSegundos}, durable`
+      },
+      body: xml
+    };
+  } catch (erro) {
+    return {
+      statusCode: 502,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      },
+      body: erro.message || "Falha ao consultar ANA"
+    };
+  }
+}
