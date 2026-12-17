@@ -95,7 +95,7 @@ async function fetchComTimeout(url, timeoutMs, externalSignal) {
 }
 
 async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
-  const params = `codEstacao=${codigo}&dataInicio=${dataInicio}&dataFim=${dataFim}`;
+  const params = `codEstacao=${encodeURIComponent(codigo)}&dataInicio=${dataInicio}&dataFim=${dataFim}`;
   const urls = [
     `https://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`,
     `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos?${params}`
@@ -120,15 +120,16 @@ async function consultarAnaPeriodo(codigo, dataInicio, dataFim) {
 
 export async function handler(event) {
   const { codigo, ciclo } = event.queryStringParameters || {};
-  if (!codigo) {
-    return { statusCode: 400, body: "Código da estação ausente" };
+  if (!codigo || !/^\d{5,12}$/.test(String(codigo).trim())) {
+    return { statusCode: 400, body: "Código da estação inválido ou ausente" };
   }
 
+  const codigoLimpo = String(codigo).trim();
   const ontem = formatarDataBR(-1);
   const hoje = formatarDataBR(0);
 
   try {
-    const xml = await consultarAnaPeriodo(codigo, ontem, hoje);
+    const xml = await consultarAnaPeriodo(codigoLimpo, ontem, hoje);
     const atualizadoNoCiclo = xmlJaEstaNoCiclo(xml, ciclo);
 
     // Se já veio a leitura da hora-alvo, trava na CDN até o próximo :45;
